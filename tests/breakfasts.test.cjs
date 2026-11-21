@@ -121,10 +121,16 @@ function mockDownloads(t) {
   });
 
   const files = new Map();
+  const metadata = new Map();
   const requests = [];
   const response = { status: 200, headers: { 'Content-Type': 'video/mp4', 'Content-Length': '64' } };
   const fsMock = {
     documentDirectory: 'file:///documents/',
+    async readDirectoryAsync(directory) {
+      return [...metadata.keys()].map(uri => uri.slice(directory.length));
+    },
+    async readAsStringAsync(uri) { return metadata.get(uri); },
+    async writeAsStringAsync(uri, content) { metadata.set(uri, content); },
     async getInfoAsync(uri) {
       return files.has(uri) ? { exists: true, isDirectory: false, size: files.get(uri) } : { exists: false };
     },
@@ -190,4 +196,46 @@ test('the API supplies the same daily source to both screens and keeps the bundl
   assert.equal(catalogue.items.find(item => item.id === daily.id), catalogue.daily);
   assert.equal(catalogue.items.length, allBreakfasts.length);
   assert.ok(catalogue.items.find(item => item.id === 'morning'));
+});
+
+test('a downloaded catalogue video remains playable offline even when its title was never bundled', async t => {
+  const { files } = mockDownloads(t);
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  const item = {
+    ...allBreakfasts[0],
+    id: 'dieu-parle',
+    title: 'Dieu parle',
+    format: 'video',
+    videoUrl: 'https://example.test/api/breakfasts/dieu-parle/media/video',
+  };
+  const uri = await downloadBreakfast(item, 'video');
+  const offline = await loadBreakfastCatalogue(new AbortController().signal);
+  const saved = offline.items.find(entry => entry.id === item.id);
+  assert.equal(saved.title, item.title);
+  assert.equal(saved.localVideoUri, uri);
+  assert.equal(saved.videoUrl, undefined);
+
+  files.delete(uri);
+  const missing = await loadBreakfastCatalogue(new AbortController().signal);
+  assert.ok(!missing.items.some(entry => entry.id === item.id));
+});
+
+test('loading a new video prefers its downloaded copy without interrupting the current source', async () => {
+  const loaded = [];
+  let localUri;
+  const player = {
+    async replaceAsync(uri) { loaded.push(uri); },
+    pause() {},
+    play() {},
+  };
+  const open = createBreakfastPlayback(player, async source => localUri ?? source.uri);
+  const current = { id: 'adorez', uri: 'https://example.test/adorez.mp4' };
+  await open(current);
+
+  localUri = 'file:///documents/breakfast.mp4';
+  await open(current);
+  assert.deepEqual(loaded, [current.uri]);
+
+  await open({ id: 'dieu-parle', uri: 'https://example.test/dieu-parle.mp4' });
+  assert.deepEqual(loaded, [current.uri, localUri]);
 });

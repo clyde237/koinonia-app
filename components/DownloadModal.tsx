@@ -28,7 +28,10 @@ export function DownloadModal({ request: { item, mode }, onClose }: {
   const [busy, setBusy] = useState<DownloadFormat>();
   const [saved, setSaved] = useState<DownloadFormat[]>(item.localVideoUri ? ['video'] : []);
   const [error, setError] = useState('');
-  const shownOptions = options.filter(({ format }) => mode === 'all' || (mode === 'read' ? format === 'pdf' : format !== 'pdf'));
+  const shownOptions = options.filter(({ format }) => {
+    if (item.format === 'video') return format === 'video' || (format === 'audio' && !!item.audioUrl);
+    return mode === 'all' || (mode === 'read' ? format === 'pdf' : format !== 'pdf');
+  });
 
   const select = async (format: DownloadFormat) => {
     setBusy(format);

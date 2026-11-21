@@ -15,7 +15,7 @@ import {
   Clock3, Home, MapPin, Moon, Settings, Share2, Sun, Users, X,
 } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
-import { dailyBreakfast, homeCommunities, homeImages, recentBreakfasts, type Breakfast } from '../data/home';
+import { homeCommunities, homeImages, type Breakfast } from '../data/home';
 import type { BreakfastItem } from '../data/breakfasts';
 import { DAILY_BIBLE_PASSAGE, type BiblePassage } from '../data/bible';
 import { loadBibleFontSize, saveBibleFontSize } from '../lib/bible-library';
@@ -25,7 +25,7 @@ import {
   formatShareDailyVerse,
   getOfflineDailyVerse,
 } from '../lib/daily-verse';
-import { loadBreakfastCatalogue, offlineBreakfastCatalogue } from '../lib/breakfast-api';
+import { formatBreakfastShare, hasBreakfastVideo, loadBreakfastCatalogue, offlineBreakfastCatalogue } from '../lib/breakfast-api';
 import { BreakfastVideoPlayer, useBreakfastPlayer } from './BreakfastVideoPlayer';
 import { BreakfastCardActions } from './BreakfastCardActions';
 import { DownloadModal, type DownloadRequest } from './DownloadModal';
@@ -125,11 +125,11 @@ export function HomeScreen(props: Props) {
   const [reduceTransparency, setReduceTransparency] = useState(false);
   const [navHeight, setNavHeight] = useState(80);
   const [dailyVerse, setDailyVerse] = useState<DailyVerse>(() => getOfflineDailyVerse());
-  const [showDailyPlayer, setShowDailyPlayer] = useState(false);
   const [downloadRequest, setDownloadRequest] = useState<DownloadRequest | null>(null);
   const [{ daily: fullDailyBreakfast, items: breakfasts }, setBreakfastCatalogue] = useState(offlineBreakfastCatalogue);
   const playback = useBreakfastPlayer();
-  const hasDailyVideo = !!(fullDailyBreakfast.localVideoUri || fullDailyBreakfast.videoUrl);
+  const hasDailyVideo = hasBreakfastVideo(fullDailyBreakfast);
+  const recentBreakfasts = breakfasts.filter(item => item.id !== fullDailyBreakfast.id).slice(0, 3);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -255,7 +255,7 @@ export function HomeScreen(props: Props) {
     try {
       await Share.share({
         title: fullDailyBreakfast.title,
-        message: `« ${fullDailyBreakfast.title} »\n${fullDailyBreakfast.scriptureRef}\n\n${fullDailyBreakfast.summary}\n\nKoinonia · Méditation matinale quotidienne`,
+        message: formatBreakfastShare(fullDailyBreakfast),
       });
     } catch {
       Alert.alert('Partage indisponible', 'Veuillez réessayer dans un instant.');
@@ -323,13 +323,13 @@ export function HomeScreen(props: Props) {
               </Text>
             </View>
 
-            <View style={[s.hero, !(hasDailyVideo || showDailyPlayer) && { minHeight: compact ? 280 : 296 }]}>
-              {hasDailyVideo || showDailyPlayer ? (
+            <View style={[s.hero, !hasDailyVideo && { minHeight: compact ? 280 : 296 }]}>
+              {hasDailyVideo ? (
                 <BreakfastVideoPlayer
                   key={fullDailyBreakfast.id}
                   breakfast={fullDailyBreakfast}
                   playback={playback}
-                  onRead={() => openBreakfast(fullDailyBreakfast, 'read')}
+                  onRead={fullDailyBreakfast.format === 'video' ? undefined : () => openBreakfast(fullDailyBreakfast, 'read')}
                   onShare={shareDailyBreakfast}
                   onDownload={() => setDownloadRequest({ item: fullDailyBreakfast, mode: 'all' })}
                 />
@@ -346,7 +346,6 @@ export function HomeScreen(props: Props) {
                     </Text>
                     <View style={s.duration}><Clock3 size={17} color="white" strokeWidth={1.5} /><Text style={s.heroMeta}>{fullDailyBreakfast.readTime}</Text></View>
                     <BreakfastCardActions
-                      onWatch={() => setShowDailyPlayer(true)}
                       onRead={() => openBreakfast(fullDailyBreakfast, 'read')}
                       onShare={shareDailyBreakfast}
                       onDownload={() => setDownloadRequest({ item: fullDailyBreakfast, mode: 'all' })}
@@ -380,11 +379,11 @@ export function HomeScreen(props: Props) {
               <SectionTitle actionLabel="Voir tous les Breakfasts" action={() => { setSelectedBreakfastId(undefined); setBreakfastInitialTab('watch'); setCurrentScreen('breakfasts'); }}>Derniers Breakfasts</SectionTitle>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -gutter }} contentContainerStyle={{ paddingHorizontal: gutter, gap: 12 }}>
                 {recentBreakfasts.map(item => (
-                  <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`${item.format === 'video' ? 'Regarder' : 'Lire'} ${item.title}, ${item.duration}`} onPress={() => openBreakfast(item, item.format === 'video' ? 'watch' : 'read')} style={({ pressed }) => [s.recentCard, { width: compact ? 158 : 174 }, pressed && s.pressed]}>
+                  <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`${hasBreakfastVideo(item) ? 'Regarder' : 'Lire'} ${item.title}, ${item.duration}`} onPress={() => openBreakfast(item, hasBreakfastVideo(item) ? 'watch' : 'read')} style={({ pressed }) => [s.recentCard, { width: compact ? 158 : 174 }, pressed && s.pressed]}>
                     <Image source={item.image} style={[StyleSheet.absoluteFill, s.coverImage]} resizeMode="cover" />
                     <LinearGradient pointerEvents="none" colors={['rgba(17,26,42,0.02)', 'rgba(8,23,24,0.92)']} style={StyleSheet.absoluteFill} />
                     <View style={s.recentContent}>
-                      <View style={s.formatIcon}>{item.format === 'video' ? <CirclePlay size={30} color="white" strokeWidth={1.5} /> : <BookOpen size={22} color="white" strokeWidth={1.5} />}</View>
+                      <View style={s.formatIcon}>{hasBreakfastVideo(item) ? <CirclePlay size={30} color="white" strokeWidth={1.5} /> : <BookOpen size={22} color="white" strokeWidth={1.5} />}</View>
                       <Text style={s.recentTitle}>{item.title}</Text>
                     </View>
                   </Pressable>
@@ -541,7 +540,7 @@ export function HomeScreen(props: Props) {
                 </> : <Text style={s.detailBody}>{sheet.item.text}</Text>}
                 <Text style={s.detailMeta}>Méditation de démonstration</Text>
               </>}
-              {sheet?.kind === 'breakfasts' && [dailyBreakfast, ...recentBreakfasts].map(item => <Pressable key={item.id} accessibilityRole="button" onPress={() => openBreakfast(item, item.format === 'video' ? 'watch' : 'read')} style={({ pressed }) => [s.previewRow, pressed && s.pressed]}><Image source={item.image} style={s.communityImage} /><View style={s.grow}><Text style={s.communityName}>{item.title}</Text><Text style={s.detailMeta}>{item.duration} · {item.format === 'video' ? 'Vidéo' : 'Lecture'}</Text></View><ChevronRight size={20} color={c.action} /></Pressable>)}
+              {sheet?.kind === 'breakfasts' && [fullDailyBreakfast, ...recentBreakfasts].map(item => <Pressable key={item.id} accessibilityRole="button" onPress={() => openBreakfast(item, hasBreakfastVideo(item) ? 'watch' : 'read')} style={({ pressed }) => [s.previewRow, pressed && s.pressed]}><Image source={item.image} style={s.communityImage} /><View style={s.grow}><Text style={s.communityName}>{item.title}</Text><Text style={s.detailMeta}>{item.duration} · {hasBreakfastVideo(item) ? 'Vidéo' : 'Lecture'}</Text></View><ChevronRight size={20} color={c.action} /></Pressable>)}
               {sheet?.kind === 'groups' && <><Text style={s.detailBody}>Retrouvez les communautés découvertes pendant votre accueil.</Text>{homeCommunities.map(communityRow)}</>}
               {community && <>
                 <Image source={community.image} style={s.detailImage} />

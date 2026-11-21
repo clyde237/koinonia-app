@@ -28,6 +28,41 @@ function decorateItem(item: CatalogueItem): BreakfastItem {
   return { ...item, image };
 }
 
+export function hasBreakfastVideo(item: BreakfastItem): boolean {
+  return !!(item.videoUrl || item.localVideoUri);
+}
+
+export function formatBreakfastShare(item: BreakfastItem): string {
+  return [`« ${item.title} »`, item.scriptureRef, item.summary, 'Koinonia · Méditation matinale quotidienne']
+    .filter(Boolean).join('\n\n');
+}
+
+async function getSavedVideoBreakfasts(): Promise<BreakfastItem[]> {
+  try {
+    const fs = await import('expo-file-system/legacy');
+    const directory = fs.documentDirectory;
+    if (!directory) return [];
+    const entries = await fs.readDirectoryAsync(directory);
+    const items = await Promise.all(entries
+      .filter(name => name.startsWith('koinonia-') && name.endsWith('-video.mp4.json'))
+      .map(async name => {
+        try {
+          const item = JSON.parse(await fs.readAsStringAsync(directory + name)) as CatalogueItem;
+          if (item.format !== 'video' || typeof item.id !== 'string' || name !== filename(item.id, 'video') + '.json') {
+            return undefined;
+          }
+          const localVideoUri = await getDownloadedBreakfastUri(item.id, 'video');
+          return localVideoUri ? { ...decorateItem(item), localVideoUri } : undefined;
+        } catch {
+          return undefined;
+        }
+      }));
+    return items.filter(item => item !== undefined);
+  } catch {
+    return [];
+  }
+}
+
 export async function loadBreakfastCatalogue(signal: AbortSignal): Promise<Catalogue> {
   const apiUrl = getApiUrl();
   let catalogue = offlineBreakfastCatalogue;
@@ -50,12 +85,16 @@ export async function loadBreakfastCatalogue(signal: AbortSignal): Promise<Catal
       // Les méditations intégrées restent lisibles en cas de réseau indisponible.
     }
   }
+  const savedVideos = await getSavedVideoBreakfasts();
   const withLocalVideo = async (item: BreakfastItem) => ({
     ...item,
     localVideoUri: await getDownloadedBreakfastUri(item.id, 'video'),
   });
   const items = await Promise.all(catalogue.items.map(withLocalVideo));
-  return { daily: items.find(item => item.id === catalogue.daily.id) ?? catalogue.daily, items };
+  const featured = items.find(item => item.id === catalogue.daily.id) ?? catalogue.daily;
+  const knownIds = new Set(items.map(item => item.id));
+  const offlineVideos = savedVideos.filter(item => !knownIds.has(item.id));
+  return { daily: featured, items: [...offlineVideos, ...items] };
 }
 
 function filename(id: string, type: DownloadFormat) {
@@ -106,6 +145,10 @@ async function saveBreakfast(item: BreakfastItem, type: DownloadFormat, name: st
     if (response.status !== 200 || contentType !== formats[type].mimeType ||
         !file.exists || file.isDirectory || file.size === 0 || (expectedLength > 0 && file.size !== expectedLength)) {
       throw new Error('Fichier indisponible ou incomplet.');
+    }
+    if (type === 'video' && item.format === 'video') {
+      const { image, localVideoUri, videoUrl, audioUrl, pdfUrl, ...metadata } = item;
+      await fs.writeAsStringAsync(uri + '.json', JSON.stringify(metadata));
     }
     await fs.moveAsync({ from: temporaryUri, to: uri });
     return uri;

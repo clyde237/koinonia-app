@@ -6,6 +6,7 @@ import { VideoView, useVideoPlayer } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BookOpen, Download, Pause, Play, RotateCcw, Share2, Volume2, VolumeX } from 'lucide-react-native';
 import { fonts } from '../lib/theme';
+import { getDownloadedBreakfastUri } from '../lib/breakfast-api';
 import { createBreakfastPlayback } from '../lib/breakfast-playback';
 import type { BreakfastItem } from '../data/breakfasts';
 import { BreakfastIconAction } from './BreakfastCardActions';
@@ -16,7 +17,9 @@ export function useBreakfastPlayer() {
     instance.showNowPlayingNotification = true;
     instance.timeUpdateEventInterval = 0.25;
   });
-  const load = useMemo(() => createBreakfastPlayback(player), [player]);
+  const load = useMemo(() => createBreakfastPlayback(player, async ({ id, uri }) =>
+    await getDownloadedBreakfastUri(id, 'video') ?? uri
+  ), [player]);
   return { player, load };
 }
 
@@ -77,10 +80,15 @@ export function BreakfastVideoPlayer({ breakfast, playback: { player, load }, on
         />
       )}
       <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.22)', 'transparent', 'rgba(0,0,0,0.83)']} locations={[0, 0.50, 1]} style={StyleSheet.absoluteFill} />
-      <View style={s.actions}>
-        {onRead && <BreakfastIconAction icon={BookOpen} label="Lire la méditation" onPress={onRead} />}
-        <BreakfastIconAction icon={Share2} label="Partager le Breakfast" onPress={onShare} />
-        <BreakfastIconAction icon={Download} label="Télécharger le Breakfast" onPress={onDownload} />
+      <View pointerEvents="box-none" style={s.topRow}>
+        <View pointerEvents="none" style={s.titleWrap}>
+          <Text accessibilityRole="header" numberOfLines={2} style={s.title}>{breakfast.title}</Text>
+        </View>
+        <View style={s.actions}>
+          {onRead && <BreakfastIconAction icon={BookOpen} label="Lire la méditation" onPress={onRead} />}
+          <BreakfastIconAction icon={Share2} label="Partager le Breakfast" onPress={onShare} />
+          <BreakfastIconAction icon={Download} label="Télécharger le Breakfast" onPress={onDownload} />
+        </View>
       </View>
       <View pointerEvents="box-none" style={s.center}>
         {!uri || hasError ? (
@@ -134,7 +142,10 @@ const s = StyleSheet.create({
   frame: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#101D28', overflow: 'hidden' },
   poster: { width: '100%', height: '100%' },
   hidden: { opacity: 0 },
-  actions: { position: 'absolute', top: 10, right: 10, flexDirection: 'row', gap: 8, zIndex: 2 },
+  topRow: { position: 'absolute', top: 10, left: 10, right: 10, flexDirection: 'row', alignItems: 'flex-start', gap: 8, zIndex: 2 },
+  titleWrap: { flex: 1, alignSelf: 'center', alignItems: 'flex-start' },
+  title: { color: 'white', fontFamily: fonts.heading, fontSize: 12, lineHeight: 17, borderRadius: 8, backgroundColor: 'rgba(9,21,30,0.8)', paddingHorizontal: 7, paddingVertical: 4 },
+  actions: { flexDirection: 'row', flexShrink: 0, gap: 8 },
   center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
   play: { width: 49, height: 49, borderRadius: 25, backgroundColor: '#54DDD0', alignItems: 'center', justifyContent: 'center' },
   pause: { backgroundColor: 'rgba(9,21,30,0.7)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.46)' },

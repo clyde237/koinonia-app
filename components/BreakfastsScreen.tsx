@@ -40,6 +40,7 @@ import type { BreakfastItem } from '../data/breakfasts';
 import { BreakfastVideoPlayer, type BreakfastPlayback } from './BreakfastVideoPlayer';
 import { BreakfastCardActions } from './BreakfastCardActions';
 import type { DownloadRequest } from './DownloadModal';
+import { formatBreakfastShare, hasBreakfastVideo } from '../lib/breakfast-api';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 
@@ -101,12 +102,16 @@ export function BreakfastsScreen({
   const [selectedTag, setSelectedTag] = useState('Tous');
   const [readingId, setReadingId] = useState(initialTab === 'read' ? initialBreakfastId : undefined);
   const [watchingId, setWatchingId] = useState(initialTab === 'watch' ? initialBreakfastId : undefined);
-  const playingBreakfast = breakfasts.find(item => item.id === watchingId) ?? dailyBreakfast;
+  const playingBreakfast = breakfasts.find(item => item.id === watchingId && hasBreakfastVideo(item))
+    ?? (hasBreakfastVideo(dailyBreakfast) ? dailyBreakfast : breakfasts.find(hasBreakfastVideo))
+    ?? dailyBreakfast;
+  const readingBreakfast = dailyBreakfast.format !== 'video' ? dailyBreakfast
+    : breakfasts.find(item => item.format !== 'video') ?? dailyBreakfast;
   const selectedBreakfast = readingId === dailyBreakfast.id
     ? dailyBreakfast
     : breakfasts.find(item => item.id === readingId);
-  const heroBreakfast = activeMode === 'watch' ? playingBreakfast : dailyBreakfast;
-  const showPlayer = activeMode === 'watch' && (!!watchingId || !!heroBreakfast.localVideoUri || !!heroBreakfast.videoUrl);
+  const heroBreakfast = activeMode === 'watch' ? playingBreakfast : readingBreakfast;
+  const showPlayer = activeMode === 'watch' && hasBreakfastVideo(heroBreakfast);
 
   const feedRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
@@ -141,6 +146,8 @@ export function BreakfastsScreen({
   const filteredBreakfasts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return breakfasts.filter(item => {
+      if (activeMode === 'watch' ? !hasBreakfastVideo(item) : item.format === 'video') return false;
+
       // Filtre tag
       if (selectedTag !== 'Tous' && !item.tags.includes(selectedTag)) {
         return false;
@@ -156,7 +163,7 @@ export function BreakfastsScreen({
       const inSummary = item.summary.toLowerCase().includes(q);
       return inTitle || inScripture || inAuthor || inTags || inText || inSummary;
     });
-  }, [breakfasts, searchQuery, selectedTag]);
+  }, [activeMode, breakfasts, searchQuery, selectedTag]);
 
   // Breakfast du jour à la une (affiché si pas de recherche spécifique ou s'il fait partie des résultats)
   const showHero = (showPlayer && !!watchingId)
@@ -167,7 +174,7 @@ export function BreakfastsScreen({
     try {
       await Share.share({
         title: item.title,
-        message: `« ${item.title} »\n${item.scriptureRef}\n\n${item.summary}\n\nKoinonia · Méditation matinale quotidienne`,
+        message: formatBreakfastShare(item),
       });
     } catch {
       Alert.alert('Partage indisponible', 'Veuillez réessayer dans un instant.');
@@ -524,7 +531,7 @@ export function BreakfastsScreen({
                     key={heroBreakfast.id}
                     breakfast={heroBreakfast}
                     playback={playback}
-                    onRead={() => openReading(heroBreakfast)}
+                    onRead={heroBreakfast.format === 'video' ? undefined : () => openReading(heroBreakfast)}
                     onShare={() => handleShare(heroBreakfast)}
                     onDownload={() => onDownload({ item: heroBreakfast, mode: 'all' })}
                   />
@@ -549,10 +556,9 @@ export function BreakfastsScreen({
                       <Text accessibilityRole="header" textBreakStrategy="balanced" lineBreakStrategyIOS="push-out" style={[s.heroTitle, compact && { fontSize: 24, lineHeight: 30 }]}>
                         {heroBreakfast.title}
                       </Text>
-                      <Text style={s.heroVerse}>{heroBreakfast.scriptureRef} · {heroBreakfast.author}</Text>
+                      <Text style={s.heroVerse}>{[heroBreakfast.scriptureRef, heroBreakfast.author].filter(Boolean).join(' · ')}</Text>
                       <BreakfastCardActions
-                        onWatch={activeMode === 'watch' ? () => setWatchingId(heroBreakfast.id) : undefined}
-                        onRead={() => openReading(heroBreakfast)}
+                        onRead={heroBreakfast.format === 'video' ? undefined : () => openReading(heroBreakfast)}
                         onShare={() => handleShare(heroBreakfast)}
                         onDownload={() => onDownload({ item: heroBreakfast, mode: activeMode === 'watch' ? 'all' : 'read' })}
                       />
@@ -612,7 +618,7 @@ export function BreakfastsScreen({
                 <Pressable
                   key={item.id}
                   accessibilityRole="button"
-                  accessibilityLabel={`${item.title}, ${item.date}, ${item.duration}`}
+                  accessibilityLabel={[item.title, item.date, item.duration].filter(Boolean).join(', ')}
                   onPress={() => {
                     if (activeMode === 'watch') {
                       setWatchingId(item.id);
@@ -645,16 +651,16 @@ export function BreakfastsScreen({
 
                   {/* Informations texte */}
                   <View style={s.cardInfo}>
-                    <View style={s.cardMetaRow}>
-                      <Text style={s.cardDate}>{item.date}</Text>
-                      <Text style={s.cardScripture}>{item.scriptureRef}</Text>
-                    </View>
+                    {!!(item.date || item.scriptureRef) && (
+                      <View style={s.cardMetaRow}>
+                        {!!item.date && <Text style={s.cardDate}>{item.date}</Text>}
+                        {!!item.scriptureRef && <Text style={s.cardScripture}>{item.scriptureRef}</Text>}
+                      </View>
+                    )}
                     <Text numberOfLines={2} style={s.cardTitle}>
                       {item.title}
                     </Text>
-                    <Text numberOfLines={2} style={s.cardSummary}>
-                      {item.summary}
-                    </Text>
+                    {!!item.summary && <Text numberOfLines={2} style={s.cardSummary}>{item.summary}</Text>}
                   </View>
 
                   <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />

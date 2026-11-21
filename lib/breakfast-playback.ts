@@ -6,7 +6,7 @@ type Player = {
   pause(): void;
 };
 
-export function createBreakfastPlayback(player: Player) {
+export function createBreakfastPlayback(player: Player, resolveUri?: (source: Source) => Promise<string>) {
   let current: Source | undefined;
   let requested: { source: Source; task: Promise<void> } | undefined;
   let queue = Promise.resolve();
@@ -17,9 +17,11 @@ export function createBreakfastPlayback(player: Player) {
 
     const task = queue.then(async () => {
       if (requested?.task !== task || (!retry && sameSource(current))) return;
+      const uri = resolveUri ? await resolveUri(source) : source.uri;
+      if (requested?.task !== task) return;
       player.pause();
       current = undefined;
-      await player.replaceAsync(source.uri);
+      await player.replaceAsync(uri);
       current = source;
       if (requested?.task === task) player.play();
       else current = undefined;
