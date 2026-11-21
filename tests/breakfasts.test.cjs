@@ -16,11 +16,9 @@ require.extensions['.ts'] = (loadedModule, file) => {
 require.extensions['.jpg'] = (loadedModule, file) => { loadedModule.exports = file; };
 require.extensions['.png'] = (loadedModule, file) => { loadedModule.exports = file; };
 
-const {
-  isBreakfastDownloaded,
-  markBreakfastDownloaded,
-  downloadBreakfast,
-} = require('../lib/breakfast-api.ts');
+const Module = require('node:module');
+const { downloadBreakfast, getDownloadedBreakfastUri, loadBreakfastCatalogue } = require('../lib/breakfast-api.ts');
+const { createBreakfastPlayback } = require('../lib/breakfast-playback.ts');
 const { allBreakfasts } = require('../data/breakfasts.ts');
 
 test('app.json contains background audio and expo-video plugin configuration', () => {
@@ -42,47 +40,154 @@ test('app.json contains background audio and expo-video plugin configuration', (
   assert.equal(videoPlugin[1]?.supportsBackgroundPlayback, true, 'supportsBackgroundPlayback must be true');
 });
 
-test('HomeScreen embeds BreakfastVideoPlayer, autoPlay and download button next to share button', () => {
-  const homePath = path.join(__dirname, '../components/HomeScreen.tsx');
-  const homeSrc = fs.readFileSync(homePath, 'utf8');
+test('the daily source starts once and keeps the native playhead and pause state across screen changes', async () => {
+  let replacements = 0;
+  const player = {
+    currentTime: 0,
+    playing: false,
+    async replaceAsync() { replacements++; this.currentTime = 0; },
+    play() { this.playing = true; },
+    pause() { this.playing = false; },
+  };
+  const load = createBreakfastPlayback(player);
+  const daily = { id: 'peace', uri: 'https://example.test/peace.mp4' };
+  const opening = load(daily);
+  assert.equal(load({ ...daily }), opening);
+  await opening;
+  assert.equal(player.playing, true);
 
-  assert.ok(homeSrc.includes('<BreakfastVideoPlayer'), 'HomeScreen must render BreakfastVideoPlayer');
-  assert.ok(homeSrc.includes('autoPlay={true}'), 'HomeScreen must auto-play daily breakfast on entry');
-  assert.ok(homeSrc.includes('<DownloadModal'), 'HomeScreen must include DownloadModal');
-  assert.ok(homeSrc.includes('setDownloadModalItem'), 'HomeScreen must trigger download modal');
-  assert.ok(homeSrc.includes('shareDailyBreakfast'), 'HomeScreen must support sharing daily breakfast');
+  player.currentTime = 83;
+  await load({ ...daily });
+  assert.equal(player.currentTime, 83);
+  assert.equal(player.playing, true);
+  player.pause();
+  await load({ ...daily });
+  assert.equal(player.currentTime, 83);
+  assert.equal(player.playing, false);
+  assert.equal(replacements, 1);
+
+  await load({ id: 'rest', uri: 'https://example.test/rest.mp4' });
+  assert.equal(replacements, 2);
+  assert.equal(player.currentTime, 0);
+  assert.equal(player.playing, true);
 });
 
-test('BreakfastsScreen plays video instantly without opening reading page, has download next to share', () => {
-  const screenPath = path.join(__dirname, '../components/BreakfastsScreen.tsx');
-  const screenSrc = fs.readFileSync(screenPath, 'utf8');
-
-  assert.ok(screenSrc.includes('<BreakfastVideoPlayer'), 'BreakfastsScreen must render BreakfastVideoPlayer');
-  assert.ok(screenSrc.includes('<DownloadModal'), 'BreakfastsScreen must include DownloadModal');
-  assert.ok(screenSrc.includes('handleDownloadClick'), 'BreakfastsScreen must handle download clicks');
-  // Clicking video item directly updates playingBreakfast and starts video instead of opening reading detail screen
-  assert.ok(screenSrc.includes('setPlayingBreakfast(item)'), 'Clicking breakfast item must update playing video directly');
+test('only the latest source starts after a pending replacement', async () => {
+  let finishFirst;
+  const replacements = [];
+  const played = [];
+  const player = {
+    async replaceAsync(uri) {
+      replacements.push(uri);
+      if (uri === 'first.mp4') await new Promise(resolve => { finishFirst = resolve; });
+    },
+    pause() {},
+    play() { played.push(replacements.at(-1)); },
+  };
+  const load = createBreakfastPlayback(player);
+  const first = load({ id: 'first', uri: 'first.mp4' });
+  await Promise.resolve();
+  const second = load({ id: 'second', uri: 'second.mp4' });
+  const third = load({ id: 'third', uri: 'third.mp4' });
+  finishFirst();
+  await Promise.all([first, second, third]);
+  assert.deepEqual(replacements, ['first.mp4', 'third.mp4']);
+  assert.deepEqual(played, ['third.mp4']);
 });
 
-test('downloadBreakfast marks offline availability for video, audio, and pdf', async () => {
-  const item = allBreakfasts[0];
-  assert.ok(item);
+test('a failed playback source can be retried', async () => {
+  let attempts = 0;
+  let starts = 0;
+  const load = createBreakfastPlayback({
+    async replaceAsync() {
+      if (++attempts === 1) throw new Error('offline');
+    },
+    pause() {},
+    play() { starts++; },
+  });
+  const source = { id: 'peace', uri: 'peace.mp4' };
+  await assert.rejects(load(source), /offline/);
+  await load(source, true);
+  assert.equal(starts, 1);
+});
 
-  // Test video download
-  const videoRes = await downloadBreakfast(item, 'video');
-  assert.equal(videoRes.success, true);
-  assert.equal(videoRes.type, 'video');
-  assert.ok(await isBreakfastDownloaded(item.id, 'video'));
+function mockDownloads(t) {
+  const originalLoad = Module._load;
+  const previousApi = process.env.EXPO_PUBLIC_API_URL;
+  process.env.EXPO_PUBLIC_API_URL = 'https://example.test';
+  t.after(() => {
+    if (previousApi === undefined) delete process.env.EXPO_PUBLIC_API_URL;
+    else process.env.EXPO_PUBLIC_API_URL = previousApi;
+  });
 
-  // Test audio download
-  const audioRes = await downloadBreakfast(item, 'audio');
-  assert.equal(audioRes.success, true);
-  assert.equal(audioRes.type, 'audio');
-  assert.ok(await isBreakfastDownloaded(item.id, 'audio'));
+  const files = new Map();
+  const requests = [];
+  const response = { status: 200, headers: { 'Content-Type': 'video/mp4', 'Content-Length': '64' } };
+  const fsMock = {
+    documentDirectory: 'file:///documents/',
+    async getInfoAsync(uri) {
+      return files.has(uri) ? { exists: true, isDirectory: false, size: files.get(uri) } : { exists: false };
+    },
+    async downloadAsync(url, destination) {
+      requests.push(url);
+      files.set(destination, 64);
+      return response;
+    },
+    async moveAsync({ from, to }) {
+      files.set(to, files.get(from));
+      files.delete(from);
+    },
+    async deleteAsync(uri) { files.delete(uri); },
+  };
+  t.mock.method(Module, '_load', function (specifier, ...args) {
+    if (specifier === 'expo-file-system/legacy') return fsMock;
+    return originalLoad.call(this, specifier, ...args);
+  });
+  return { files, requests, response };
+}
 
-  // Test PDF download
-  const pdfRes = await downloadBreakfast(item, 'pdf');
-  assert.equal(pdfRes.success, true);
-  assert.equal(pdfRes.type, 'pdf');
-  assert.ok(await isBreakfastDownloaded(item.id, 'pdf'));
+test('video download stores a verified file once and exposes it to the catalogue offline', async t => {
+  const { files, requests } = mockDownloads(t);
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  const item = { ...allBreakfasts[0], videoUrl: 'https://example.test/api/breakfasts/peace/media/video' };
+  const first = downloadBreakfast(item, 'video');
+  assert.equal(downloadBreakfast(item, 'video'), first);
+  const uri = await first;
+  assert.equal(uri, 'file:///documents/koinonia-peace-video.mp4');
+  assert.deepEqual(requests, ['https://example.test/api/breakfasts/peace/download/video']);
+  assert.deepEqual([...files.keys()], [uri]);
+  assert.equal(await getDownloadedBreakfastUri(item.id, 'video'), uri);
+  assert.equal((await loadBreakfastCatalogue(new AbortController().signal)).daily.localVideoUri, uri);
+});
+
+test('HTTP failure, invalid type and partial downloads do not create an offline file', async t => {
+  const { files, response } = mockDownloads(t);
+  const item = { ...allBreakfasts[0], videoUrl: 'https://example.test/api/breakfasts/peace/media/video' };
+
+  response.status = 404;
+  await assert.rejects(downloadBreakfast(item, 'video'), /interrompu/);
+  response.status = 200;
+  response.headers['Content-Type'] = 'application/json';
+  await assert.rejects(downloadBreakfast(item, 'video'), /interrompu/);
+  response.headers['Content-Type'] = 'video/mp4';
+  response.headers['Content-Length'] = '90';
+  await assert.rejects(downloadBreakfast(item, 'video'), /interrompu/);
+  await assert.rejects(downloadBreakfast(item, 'audio'), /indisponible/);
+
+  assert.equal(files.size, 0);
+  assert.equal(await getDownloadedBreakfastUri(item.id, 'video'), undefined);
+});
+
+test('the API supplies the same daily source to both screens and keeps the bundled archive', async t => {
+  mockDownloads(t);
+  const daily = { ...allBreakfasts[0], videoUrl: 'https://example.test/api/breakfasts/peace/media/video' };
+  t.mock.method(globalThis, 'fetch', async url => ({
+    ok: true,
+    json: async () => url.endsWith('/today') ? daily : [{ ...daily, videoUrl: undefined }],
+  }));
+  const catalogue = await loadBreakfastCatalogue(new AbortController().signal);
+  assert.equal(catalogue.daily.videoUrl, daily.videoUrl);
+  assert.equal(catalogue.items.find(item => item.id === daily.id), catalogue.daily);
+  assert.equal(catalogue.items.length, allBreakfasts.length);
+  assert.ok(catalogue.items.find(item => item.id === 'morning'));
 });

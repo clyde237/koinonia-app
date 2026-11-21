@@ -10,7 +10,7 @@ export type BreakfastItem = {
   duration: string;
   readTime: string;
   format: BreakfastFormat;
-  image: any;
+  image: import('react-native').ImageSourcePropType;
   scriptureRef: string;
   scriptureText: string;
   author: string;
@@ -19,6 +19,10 @@ export type BreakfastItem = {
   text: string;
   prayer: string;
   videoDurationSeconds: number;
+  videoUrl?: string;
+  audioUrl?: string;
+  pdfUrl?: string;
+  localVideoUri?: string;
 };
 
 export const allBreakfasts: BreakfastItem[] = [

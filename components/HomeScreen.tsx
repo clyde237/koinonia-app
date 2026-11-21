@@ -12,11 +12,11 @@ import { BlurTargetView, BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
   ArrowLeft, Bell, BookOpen, CalendarDays, ChevronRight, CirclePlay,
-  Clock3, Download, Home, MapPin, Moon, Pause, Play, Settings, Share2, Sun, Users, X,
+  Clock3, Home, MapPin, Moon, Settings, Share2, Sun, Users, X,
 } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
 import { dailyBreakfast, homeCommunities, homeImages, recentBreakfasts, type Breakfast } from '../data/home';
-import { allBreakfasts, type BreakfastItem } from '../data/breakfasts';
+import type { BreakfastItem } from '../data/breakfasts';
 import { DAILY_BIBLE_PASSAGE, type BiblePassage } from '../data/bible';
 import { loadBibleFontSize, saveBibleFontSize } from '../lib/bible-library';
 import {
@@ -25,9 +25,10 @@ import {
   formatShareDailyVerse,
   getOfflineDailyVerse,
 } from '../lib/daily-verse';
-import { downloadBreakfast, alertDownloadSuccess } from '../lib/breakfast-api';
-import { BreakfastVideoPlayer } from './BreakfastVideoPlayer';
-import { DownloadModal } from './DownloadModal';
+import { loadBreakfastCatalogue, offlineBreakfastCatalogue } from '../lib/breakfast-api';
+import { BreakfastVideoPlayer, useBreakfastPlayer } from './BreakfastVideoPlayer';
+import { BreakfastCardActions } from './BreakfastCardActions';
+import { DownloadModal, type DownloadRequest } from './DownloadModal';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 import { BreakfastsScreen } from './BreakfastsScreen';
@@ -104,12 +105,11 @@ export function HomeScreen(props: Props) {
       </View>
     );
   }
-  const { width, fontScale } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 370;
   const gutter = compact ? 16 : 20;
   const navWidth = Math.min(width - (compact ? 16 : 2 * gutter), 560);
-  const stackHeroActions = fontScale > 1.35 || (width < 345 && fontScale > 1.1);
   const [currentScreen, setCurrentScreen] = useState<'home' | 'breakfasts' | 'groups' | 'bible' | 'settings'>('home');
   const [bibleFontSize, setBibleFontSize] = useState<FontSizeMode>('medium');
   const [bibleOpening, setBibleOpening] = useState<{ revision: number; passage?: BiblePassage }>({ revision: 0 });
@@ -125,9 +125,26 @@ export function HomeScreen(props: Props) {
   const [reduceTransparency, setReduceTransparency] = useState(false);
   const [navHeight, setNavHeight] = useState(80);
   const [dailyVerse, setDailyVerse] = useState<DailyVerse>(() => getOfflineDailyVerse());
-  const [isVideoPlayingOnHero, setIsVideoPlayingOnHero] = useState(true);
-  const [downloadModalItem, setDownloadModalItem] = useState<BreakfastItem | null>(null);
-  const fullDailyBreakfast = useMemo(() => allBreakfasts.find(b => b.id === dailyBreakfast.id) || allBreakfasts[0], []);
+  const [showDailyPlayer, setShowDailyPlayer] = useState(false);
+  const [downloadRequest, setDownloadRequest] = useState<DownloadRequest | null>(null);
+  const [{ daily: fullDailyBreakfast, items: breakfasts }, setBreakfastCatalogue] = useState(offlineBreakfastCatalogue);
+  const playback = useBreakfastPlayer();
+  const hasDailyVideo = !!(fullDailyBreakfast.localVideoUri || fullDailyBreakfast.videoUrl);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    let active = true;
+    void loadBreakfastCatalogue(controller.signal).then(catalogue => {
+      if (active) setBreakfastCatalogue(catalogue);
+    }).finally(() => clearTimeout(timeout));
+    return () => {
+      active = false;
+      controller.abort();
+      clearTimeout(timeout);
+    };
+  }, []);
+
   const feed = useRef<ComponentRef<typeof ScrollView>>(null);
   const blurTarget = useRef<ComponentRef<typeof View> | null>(null);
   const firstName = props.name.trim().split(/\s+/)[0] || 'à vous';
@@ -180,6 +197,7 @@ export function HomeScreen(props: Props) {
     if (item.targetScreen) {
       if (item.targetScreen === 'breakfasts') {
         setSelectedBreakfastId(undefined);
+        setBreakfastInitialTab('watch');
       } else if (item.targetScreen === 'groups') {
         setSelectedGroupId(undefined);
       }
@@ -244,14 +262,7 @@ export function HomeScreen(props: Props) {
     }
   };
 
-  const handleSelectDownloadFormat = async (format: 'video' | 'audio') => {
-    if (!downloadModalItem) return;
-    const item = downloadModalItem;
-    setDownloadModalItem(null);
-    await downloadBreakfast(item, format);
-    alertDownloadSuccess(item.title, format);
-  };
-  const openBreakfast = (item: Breakfast, mode: 'read' | 'watch') => {
+  const openBreakfast = (item: Breakfast | BreakfastItem, mode: 'read' | 'watch') => {
     setSelectedBreakfastId(item.id);
     setBreakfastInitialTab(mode);
     setCurrentScreen('breakfasts');
@@ -312,86 +323,34 @@ export function HomeScreen(props: Props) {
               </Text>
             </View>
 
-            <View style={[s.hero, { minHeight: compact ? 280 : 296 }]}>
-              {isVideoPlayingOnHero ? (
-                <View style={s.heroVideoWrapper}>
-                  <BreakfastVideoPlayer
-                    breakfast={fullDailyBreakfast}
-                    autoPlay={true}
-                    onTogglePlay={setIsVideoPlayingOnHero}
-                    style={s.heroVideoPlayer}
-                  />
-                  <View style={s.heroVideoOverlayActions}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Partager le Breakfast du jour"
-                      onPress={shareDailyBreakfast}
-                      style={({ pressed }) => [s.heroSquareAction, pressed && s.pressed]}
-                    >
-                      <Share2 size={18} color="#FFFFFF" strokeWidth={1.75} />
-                    </Pressable>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Télécharger le Breakfast du jour"
-                      onPress={() => setDownloadModalItem(fullDailyBreakfast)}
-                      style={({ pressed }) => [s.heroSquareAction, pressed && s.pressed]}
-                    >
-                      <Download size={18} color="#FFFFFF" strokeWidth={1.75} />
-                    </Pressable>
-                  </View>
-                </View>
+            <View style={[s.hero, !(hasDailyVideo || showDailyPlayer) && { minHeight: compact ? 280 : 296 }]}>
+              {hasDailyVideo || showDailyPlayer ? (
+                <BreakfastVideoPlayer
+                  key={fullDailyBreakfast.id}
+                  breakfast={fullDailyBreakfast}
+                  playback={playback}
+                  onRead={() => openBreakfast(fullDailyBreakfast, 'read')}
+                  onShare={shareDailyBreakfast}
+                  onDownload={() => setDownloadRequest({ item: fullDailyBreakfast, mode: 'all' })}
+                />
               ) : (
                 <>
-                  <Image source={homeImages.dawn} resizeMode="cover" style={[StyleSheet.absoluteFill, s.coverImage]} />
+                  <Image source={fullDailyBreakfast.image} resizeMode="cover" style={[StyleSheet.absoluteFill, s.coverImage]} />
                   <LinearGradient colors={['rgba(17,26,42,0.12)', 'rgba(13,27,29,0.45)', 'rgba(8,23,24,0.96)']} locations={[0, 0.3, 1]} style={[StyleSheet.absoluteFill, s.coverImage]} />
                   <FlameWatermark />
                   <View style={s.heroContent}>
                     <View style={s.dailyBadge}><Text style={s.dailyBadgeText}>Breakfast du jour</Text></View>
                     <View style={s.heroSpacer} />
                     <Text accessibilityRole="header" textBreakStrategy="balanced" lineBreakStrategyIOS="push-out" style={[s.heroTitle, compact && s.heroTitleCompact]}>
-                      {dailyBreakfast.title}
+                      {fullDailyBreakfast.title}
                     </Text>
-                    <View style={s.duration}><Clock3 size={17} color="white" strokeWidth={1.5} /><Text style={s.heroMeta}>{dailyBreakfast.duration}</Text></View>
-                    <View style={[s.heroActions, stackHeroActions && s.stack]}>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Regarder ${dailyBreakfast.title}`}
-                        onPress={() => setIsVideoPlayingOnHero(true)}
-                        style={({ pressed }) => [s.primaryAction, stackHeroActions && s.stackedAction, pressed && s.pressed]}
-                      >
-                        <LinearGradient colors={['#54DDD0', '#00A99D']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.watchButton}>
-                          <Play size={20} color={c.onHeroAction} fill={c.onHeroAction} strokeWidth={controls.iconStroke} style={s.playIcon} />
-                          <Text style={s.watchLabel}>Regarder</Text>
-                        </LinearGradient>
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Lire ${dailyBreakfast.title}`}
-                        onPress={() => openBreakfast(dailyBreakfast, 'read')}
-                        style={({ pressed }) => [s.readButton, stackHeroActions && s.stackedAction, pressed && s.pressed]}
-                      >
-                        <BookOpen size={20} color={c.onHero} strokeWidth={controls.iconStroke} />
-                        <Text style={s.readLabel}>Lire</Text>
-                      </Pressable>
-                      <View style={s.heroSquareRow}>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Partager le Breakfast du jour"
-                          onPress={shareDailyBreakfast}
-                          style={({ pressed }) => [s.heroSquareAction, pressed && s.pressed]}
-                        >
-                          <Share2 size={19} color="#FFFFFF" strokeWidth={1.75} />
-                        </Pressable>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Télécharger le Breakfast du jour"
-                          onPress={() => setDownloadModalItem(fullDailyBreakfast)}
-                          style={({ pressed }) => [s.heroSquareAction, pressed && s.pressed]}
-                        >
-                          <Download size={19} color="#FFFFFF" strokeWidth={1.75} />
-                        </Pressable>
-                      </View>
-                    </View>
+                    <View style={s.duration}><Clock3 size={17} color="white" strokeWidth={1.5} /><Text style={s.heroMeta}>{fullDailyBreakfast.readTime}</Text></View>
+                    <BreakfastCardActions
+                      onWatch={() => setShowDailyPlayer(true)}
+                      onRead={() => openBreakfast(fullDailyBreakfast, 'read')}
+                      onShare={shareDailyBreakfast}
+                      onDownload={() => setDownloadRequest({ item: fullDailyBreakfast, mode: 'all' })}
+                    />
                   </View>
                 </>
               )}
@@ -418,7 +377,7 @@ export function HomeScreen(props: Props) {
             </View>
 
             <View style={s.section}>
-              <SectionTitle actionLabel="Voir tous les Breakfasts" action={() => { setSelectedBreakfastId(undefined); setCurrentScreen('breakfasts'); }}>Derniers Breakfasts</SectionTitle>
+              <SectionTitle actionLabel="Voir tous les Breakfasts" action={() => { setSelectedBreakfastId(undefined); setBreakfastInitialTab('watch'); setCurrentScreen('breakfasts'); }}>Derniers Breakfasts</SectionTitle>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -gutter }} contentContainerStyle={{ paddingHorizontal: gutter, gap: 12 }}>
                 {recentBreakfasts.map(item => (
                   <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`${item.format === 'video' ? 'Regarder' : 'Lire'} ${item.title}, ${item.duration}`} onPress={() => openBreakfast(item, item.format === 'video' ? 'watch' : 'read')} style={({ pressed }) => [s.recentCard, { width: compact ? 158 : 174 }, pressed && s.pressed]}>
@@ -457,6 +416,10 @@ export function HomeScreen(props: Props) {
           </ScrollView>
         ) : currentScreen === 'breakfasts' ? (
           <BreakfastsScreen
+            dailyBreakfast={fullDailyBreakfast}
+            breakfasts={breakfasts}
+            playback={playback}
+            onDownload={setDownloadRequest}
             onBack={() => setCurrentScreen('home')}
             onOpenProfile={() => setCurrentScreen('settings')}
             onOpenNotifications={() => setIsNotifMenuOpen(true)}
@@ -531,6 +494,7 @@ export function HomeScreen(props: Props) {
             }
           } else if (tab === 'breakfasts') {
             setSelectedBreakfastId(undefined);
+            setBreakfastInitialTab('watch');
             setCurrentScreen('breakfasts');
           } else if (tab === 'groups') {
             setSelectedGroupId(undefined);
@@ -631,12 +595,7 @@ export function HomeScreen(props: Props) {
         }}
       />
 
-      <DownloadModal
-        visible={downloadModalItem !== null}
-        onClose={() => setDownloadModalItem(null)}
-        breakfast={downloadModalItem}
-        onSelectOption={handleSelectDownloadFormat}
-      />
+      {downloadRequest && <DownloadModal request={downloadRequest} onClose={() => setDownloadRequest(null)} />}
     </View>
   );
 }
@@ -662,20 +621,7 @@ function createStyles(c: ThemeColors, isDark: boolean) {
   watermark: { position: 'absolute', top: 16, right: 18, opacity: 0.14 },
   heroTitle: { fontFamily: fonts.bold, fontSize: 30, lineHeight: 36, letterSpacing: -0.6, color: c.onHero, marginBottom: 12 },
   heroTitleCompact: { fontSize: 27, lineHeight: 34 },
-  heroVideoWrapper: { position: 'relative', width: '100%', minHeight: 220, borderRadius: 32, overflow: 'hidden' },
-  heroVideoPlayer: { borderRadius: 32 },
-  heroVideoOverlayActions: { position: 'absolute', top: 16, right: 16, flexDirection: 'row', gap: 8, zIndex: 10 },
-  heroSquareRow: { flexDirection: 'row', gap: 8 },
-  heroSquareAction: { width: 48, minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.4)', backgroundColor: 'rgba(255,255,255,0.18)', justifyContent: 'center', alignItems: 'center' },
   duration: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 16 }, heroMeta: { fontFamily: fonts.medium, fontSize: 12, lineHeight: 18, color: c.onHero },
-  heroActions: { flexDirection: 'row', gap: 10 }, stack: { flexDirection: 'column' },
-  primaryAction: { flex: 1.25, borderRadius: 12, overflow: 'hidden', minHeight: 52 },
-  watchButton: { flex: 1, flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingVertical: 14, justifyContent: 'center', alignItems: 'center' },
-  playIcon: { marginLeft: 2 },
-  watchLabel: { flexShrink: 1, textAlign: 'center', fontFamily: fonts.heading, fontSize: 15, lineHeight: 22, color: c.onHeroAction },
-  readButton: { flex: 1, flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingVertical: 14, minHeight: 52, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)', backgroundColor: 'rgba(255,255,255,0.12)', justifyContent: 'center', alignItems: 'center' },
-  stackedAction: { flex: 0 },
-  readLabel: { flexShrink: 1, textAlign: 'center', fontFamily: fonts.heading, fontSize: 15, lineHeight: 22, color: c.onHero },
   softShadow: { shadowColor: isDark ? '#000000' : '#584A37', shadowOpacity: isDark ? 0.35 : 0.06, shadowRadius: 18, shadowOffset: { width: 0, height: 6 }, elevation: 2 },
   verseCard: { marginTop: 12, borderRadius: 24, padding: 20, backgroundColor: c.surface, borderWidth: 1, borderColor: isDark ? c.moonlightBorder : '#F0ECE5' },
   verseHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }, shareButton: { marginTop: -10, marginBottom: -8, marginRight: -12 },
