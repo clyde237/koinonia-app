@@ -6,7 +6,7 @@ import { VideoView, useVideoPlayer } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BookOpen, Download, Pause, Play, RotateCcw, Share2, Volume2, VolumeX } from 'lucide-react-native';
 import { fonts } from '../lib/theme';
-import { getDownloadedBreakfastUri } from '../lib/breakfast-api';
+import { breakfastLoadingLabel, getDownloadedBreakfastUri } from '../lib/breakfast-api';
 import { createBreakfastPlayback } from '../lib/breakfast-playback';
 import type { BreakfastItem } from '../data/breakfasts';
 import { BreakfastIconAction } from './BreakfastCardActions';
@@ -97,7 +97,10 @@ export function BreakfastVideoPlayer({ breakfast, playback: { player, load }, on
             {uri && <Pressable accessibilityRole="button" onPress={retry} style={s.retry}><Text style={s.retryLabel}>Réessayer</Text></Pressable>}
           </View>
         ) : loading && !isPlaying ? (
-          <ActivityIndicator accessibilityLabel="Chargement de la vidéo" color="white" />
+          <View style={s.messageBox}>
+            <ActivityIndicator color="white" />
+            <Text accessibilityLiveRegion="polite" style={s.message}>{breakfastLoadingLabel}</Text>
+          </View>
         ) : (
           <Pressable
             accessibilityRole="button"

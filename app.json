@@ -33,6 +33,14 @@
     "scheme": "koinonia",
     "plugins": [
       [
+        "expo-media-library",
+        {
+          "photosPermission": false,
+          "savePhotosPermission": "Autoriser Koinonia à ajouter les vidéos téléchargées à votre galerie.",
+          "granularPermissions": []
+        }
+      ],
+      [
         "expo-video",
         {
           "supportsBackgroundPlayback": true,

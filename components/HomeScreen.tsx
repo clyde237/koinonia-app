@@ -27,6 +27,7 @@ import {
 } from '../lib/daily-verse';
 import {
   emptyBreakfastCatalogue,
+  breakfastLoadingLabel,
   formatBreakfastShare,
   hasBreakfastVideo,
   loadBreakfastCatalogue,
@@ -401,7 +402,7 @@ export function HomeScreen(props: Props) {
                     {breakfastLoading ? (
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                         <ActivityIndicator color="white" />
-                        <Text style={s.heroMeta}>Chargement depuis Neon & Cloudflare R2…</Text>
+                        <Text accessibilityLiveRegion="polite" style={s.heroMeta}>{breakfastLoadingLabel}</Text>
                       </View>
                     ) : (
                       <>

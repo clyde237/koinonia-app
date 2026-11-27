@@ -368,3 +368,127 @@ test('an old download, old cache and out-of-date daily response cannot reintrodu
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
   assert.deepEqual(await loadBreakfastCatalogue(new AbortController().signal), { daily: undefined, items: [] });
 });
+
+function mockDeviceExport(t) {
+  const { files, metadata, requests, response } = mockDownloads(t);
+  const originalLoad = Module._load;
+  const parentUri = 'content://documents/primary%3ADocuments';
+  const folders = new Map([[parentUri, new Map()]]);
+  const settings = new Map();
+  const gallery = [];
+  const copied = [];
+  const picker = { opens: 0, cancelled: false };
+  const photos = { denied: false };
+
+  class Directory {
+    constructor(uri) { this.uri = uri; }
+    get name() { return this.uri.split('/').at(-1); }
+    get exists() { return folders.has(this.uri); }
+    list() { return [...folders.get(this.uri).values()]; }
+    createDirectory(name) {
+      const folder = new Directory(this.uri + '/' + name);
+      folders.set(folder.uri, new Map());
+      folders.get(this.uri).set(name, folder);
+      return folder;
+    }
+    static async pickDirectoryAsync() {
+      picker.opens++;
+      if (picker.cancelled) throw Object.assign(new Error('The file picker was cancelled by the user'), { code: 'ERR_PICKER_CANCELLED' });
+      return new Directory(parentUri);
+    }
+  }
+  class File {
+    constructor(uri) { this.uri = uri; }
+    get name() { return this.uri.split('/').at(-1); }
+    get size() { return files.get(this.uri); }
+    async copy(folder) {
+      const exported = new File(folder.uri + '/' + this.name);
+      files.set(exported.uri, this.size);
+      folders.get(folder.uri).set(this.name, exported);
+      copied.push(exported.uri);
+    }
+  }
+
+  t.mock.method(Module, '_load', function (specifier, ...args) {
+    if (specifier === 'react-native') return { Platform: { OS: 'android', Version: 35 } };
+    if (specifier === 'expo-file-system') return { Directory, File };
+    if (specifier === 'expo-file-system/legacy') {
+      return { ...originalLoad.call(this, specifier, ...args), StorageAccessFramework: {
+        getUriForDirectoryInRoot: name => 'content://documents/' + name,
+      } };
+    }
+    if (specifier === 'expo-secure-store') return {
+      async getItemAsync(key) { return settings.get(key) ?? null; },
+      async setItemAsync(key, value) { settings.set(key, value); },
+      async deleteItemAsync(key) { settings.delete(key); },
+    };
+    if (specifier === 'expo-media-library') return {
+      Asset: {
+        async create(uri) {
+          if (photos.denied) throw new Error('gallery unavailable');
+          gallery.push(uri);
+        },
+      },
+    };
+    return originalLoad.call(this, specifier, ...args);
+  });
+  const modulePath = require.resolve('../lib/breakfast-device-downloads.ts');
+  const loadExporter = () => {
+    delete require.cache[modulePath];
+    return require(modulePath).saveBreakfastToDevice;
+  };
+  const item = {
+    ...fixture,
+    videoUrl: 'https://example.test/video.mp4',
+    audioUrl: 'https://example.test/audio.mp3',
+    pdfUrl: 'https://example.test/document.pdf',
+  };
+  return { item, loadExporter, picker, photos, files, metadata, gallery, copied, requests, response };
+}
+
+test('public downloads reuse one Koinonia folder, with only MP4 videos exported to the gallery', async t => {
+  const { item, loadExporter, picker, gallery, copied, requests, response, files } = mockDeviceExport(t);
+  const save = loadExporter();
+  const localVideo = 'file:///documents/koinonia-peace-video.mp4';
+  files.set(localVideo, 64);
+
+  const video = save(item, 'video');
+  assert.equal(save(item, 'video'), video);
+  assert.equal(await video, true);
+  assert.equal(await save(item, 'video'), true);
+  assert.deepEqual(gallery, [localVideo]);
+  assert.equal(requests.length, 0);
+
+  response.headers['Content-Type'] = 'audio/mpeg';
+  assert.equal(await loadExporter()(item, 'audio'), true);
+  response.headers['Content-Type'] = 'application/pdf';
+  assert.equal(await loadExporter()(item, 'pdf'), true);
+  assert.equal(picker.opens, 1);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(copied.map(uri => uri.split('/').slice(-2).join('/')), [
+    'Koinonia/koinonia-peace-video.mp4',
+    'Koinonia/koinonia-peace-audio.mp3',
+    'Koinonia/koinonia-peace-pdf.pdf',
+  ]);
+  assert.deepEqual(gallery, [localVideo]);
+});
+
+test('cancelling the folder picker skips the download and a gallery failure can be retried without another copy', async t => {
+  const { item, loadExporter, picker, photos, gallery, copied, requests } = mockDeviceExport(t);
+  const save = loadExporter();
+  picker.cancelled = true;
+  assert.equal(await save(item, 'video'), false);
+  assert.deepEqual(requests, []);
+
+  picker.cancelled = false;
+  photos.denied = true;
+  await assert.rejects(save(item, 'video'), /Vidéo enregistrée dans Koinonia/);
+  assert.equal(copied.length, 1);
+  assert.equal(requests.length, 1);
+
+  photos.denied = false;
+  assert.equal(await save(item, 'video'), true);
+  assert.equal(copied.length, 1);
+  assert.equal(requests.length, 1);
+  assert.equal(gallery.length, 1);
+});

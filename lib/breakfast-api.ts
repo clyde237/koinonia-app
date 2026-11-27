@@ -12,6 +12,7 @@ export type Catalogue = { daily?: BreakfastItem; items: BreakfastItem[] };
 type CatalogueItem = Omit<BreakfastItem, 'image' | 'readingImage'>;
 type RawCatalogueCache = { daily?: CatalogueItem; items: CatalogueItem[] };
 export type DownloadFormat = 'video' | 'audio' | 'pdf';
+export const breakfastLoadingLabel = 'Chargement du Breakfast…';
 
 const CACHE_FILE = 'koinonia-published-breakfasts-v2.json';
 

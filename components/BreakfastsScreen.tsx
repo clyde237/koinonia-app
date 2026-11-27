@@ -43,7 +43,7 @@ import type { BreakfastItem } from '../data/breakfasts';
 import { BreakfastVideoPlayer, type BreakfastPlayback } from './BreakfastVideoPlayer';
 import { BreakfastCardActions } from './BreakfastCardActions';
 import type { DownloadRequest } from './DownloadModal';
-import { formatBreakfastShare, getBreakfastArchive, hasBreakfastVideo } from '../lib/breakfast-api';
+import { breakfastLoadingLabel, formatBreakfastShare, getBreakfastArchive, hasBreakfastVideo } from '../lib/breakfast-api';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 
@@ -629,7 +629,6 @@ export function BreakfastsScreen({
               )}
             </View>
 
-            {/* ÉTAT VIDE SI RECHERCHE SANS RÉSULTATS OU CATALOGUE NEON VIDE */}
             {archiveBreakfasts.length === 0 ? (
               <View style={s.emptyState}>
                 <View style={s.emptyIconCircle}>
@@ -637,22 +636,18 @@ export function BreakfastsScreen({
                 </View>
                 <Text style={s.emptyTitle}>
                   {loading
-                    ? 'Chargement des Breakfasts…'
+                    ? breakfastLoadingLabel
                     : searchQuery.trim() || selectedTag !== 'Tous'
                       ? 'Aucun Breakfast trouvé'
                       : breakfasts.length === 0
                         ? 'Aucun Breakfast publié pour le moment'
                         : 'Aucun autre Breakfast'}
                 </Text>
-                <Text style={s.emptySubtitle}>
-                  {loading
-                    ? 'Récupération des publications depuis Neon et Cloudflare R2…'
-                    : searchQuery.trim()
-                      ? `Aucune méditation ne correspond à « ${searchQuery} ».`
-                      : breakfasts.length === 0
-                        ? 'Publiez un Breakfast texte ou vidéo depuis Koinonia Admin pour qu’il apparaisse ici.'
-                        : 'Dès que d’autres Breakfasts seront publiés, vous les retrouverez ici.'}
-                </Text>
+                {!loading && <Text style={s.emptySubtitle}>
+                  {searchQuery.trim()
+                    ? `Aucune méditation ne correspond à « ${searchQuery} ».`
+                    : 'Dès que d’autres Breakfasts seront publiés, vous les retrouverez ici.'}
+                </Text>}
                 {(searchQuery.trim() || selectedTag !== 'Tous') ? (
                   <Pressable
                     accessibilityRole="button"

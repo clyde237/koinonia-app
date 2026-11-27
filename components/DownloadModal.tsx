@@ -5,7 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Download, FileText, Film, Headphones, X } from 'lucide-react-native';
 import { useTheme } from '../lib/ThemeContext';
 import { controls, fonts } from '../lib/theme';
-import { downloadBreakfast, type DownloadFormat } from '../lib/breakfast-api';
+import type { DownloadFormat } from '../lib/breakfast-api';
+import { saveBreakfastToDevice } from '../lib/breakfast-device-downloads';
 import type { BreakfastItem } from '../data/breakfasts';
 
 export type DownloadRequest = {
@@ -26,7 +27,7 @@ export function DownloadModal({ request: { item, mode }, onClose }: {
   const { colors: c, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState<DownloadFormat>();
-  const [saved, setSaved] = useState<DownloadFormat[]>(item.localVideoUri ? ['video'] : []);
+  const [saved, setSaved] = useState<DownloadFormat[]>([]);
   const [error, setError] = useState('');
   const shownOptions = options.filter(({ format }) => {
     if (item.format === 'video') return format === 'video' || (format === 'audio' && !!item.audioUrl);
@@ -37,8 +38,9 @@ export function DownloadModal({ request: { item, mode }, onClose }: {
     setBusy(format);
     setError('');
     try {
-      await downloadBreakfast(item, format);
-      setSaved(formats => [...formats, format]);
+      if (await saveBreakfastToDevice(item, format)) {
+        setSaved(formats => [...formats, format]);
+      }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Le téléchargement a échoué.');
     } finally {
@@ -64,9 +66,12 @@ export function DownloadModal({ request: { item, mode }, onClose }: {
             </Pressable>
           </View>
           <ScrollView contentContainerStyle={s.body}>
+            <Text style={[s.subtitle, { color: c.muted }]}>
+              Choisissez un emplacement au premier enregistrement. Vos fichiers seront dans Koinonia et les vidéos aussi dans la galerie.
+            </Text>
             {shownOptions.map(({ format, label, extension, field, icon: Icon }) => {
               const downloaded = saved.includes(format);
-              const available = !!item[field] || downloaded;
+              const available = !!item[field] || (format === 'video' && !!item.localVideoUri) || downloaded;
               const downloading = busy === format;
               const disabled = !!busy || !available || downloaded;
               return (
@@ -84,7 +89,8 @@ export function DownloadModal({ request: { item, mode }, onClose }: {
                   <View style={s.grow}>
                     <Text style={[s.optionTitle, { color: c.text }]}>{label} · {extension}</Text>
                     <Text accessibilityLiveRegion="polite" style={[s.subtitle, { color: c.muted }]}>
-                      {downloaded ? 'Enregistré sur cet appareil' : downloading ? 'Téléchargement en cours…' : available ? 'Télécharger le fichier' : 'Indisponible'}
+                      {downloaded ? (format === 'video' ? 'Enregistré dans Koinonia et dans la galerie' : 'Enregistré dans Koinonia')
+                        : downloading ? 'Enregistrement en cours…' : available ? 'Télécharger le fichier' : 'Indisponible'}
                     </Text>
                   </View>
                   {downloading ? <ActivityIndicator color={c.action} /> : downloaded ? <Check size={21} color={c.action} /> : available ? <Download size={21} color={c.action} /> : null}
