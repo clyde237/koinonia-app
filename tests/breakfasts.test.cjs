@@ -19,7 +19,16 @@ require.extensions['.png'] = (loadedModule, file) => { loadedModule.exports = fi
 const Module = require('node:module');
 const { downloadBreakfast, getDownloadedBreakfastUri, loadBreakfastCatalogue } = require('../lib/breakfast-api.ts');
 const { createBreakfastPlayback } = require('../lib/breakfast-playback.ts');
-const { allBreakfasts } = require('../data/breakfasts.ts');
+const fixture = {
+  id: 'peace', title: 'Une méditation publiée', format: 'both', tags: [],
+  scriptureRef: 'Jean 15.4', scriptureText: '', author: 'Koinonia',
+  summary: 'Introduction.', text: 'Le texte de la méditation.', prayer: '',
+  videoDurationSeconds: 60, readTime: '1 min de lecture',
+};
+
+function serveCatalogue(t, items, daily = items[0]) {
+  t.mock.method(globalThis, 'fetch', async url => Response.json(url.endsWith('/today') ? daily ?? null : items));
+}
 
 test('app.json contains background audio and expo-video plugin configuration', () => {
   const appJsonPath = path.join(__dirname, '../app.json');
@@ -149,13 +158,15 @@ function mockDownloads(t) {
     if (specifier === 'expo-file-system/legacy') return fsMock;
     return originalLoad.call(this, specifier, ...args);
   });
-  return { files, requests, response };
+  return { files, metadata, requests, response };
 }
 
 test('video download stores a verified file once and exposes it to the catalogue offline', async t => {
   const { files, requests } = mockDownloads(t);
+  const item = { ...fixture, videoUrl: 'https://example.test/api/breakfasts/peace/media/video' };
+  serveCatalogue(t, [item]);
+  await loadBreakfastCatalogue(new AbortController().signal);
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
-  const item = { ...allBreakfasts[0], videoUrl: 'https://example.test/api/breakfasts/peace/media/video' };
   const first = downloadBreakfast(item, 'video');
   assert.equal(downloadBreakfast(item, 'video'), first);
   const uri = await first;
@@ -168,7 +179,7 @@ test('video download stores a verified file once and exposes it to the catalogue
 
 test('HTTP failure, invalid type and partial downloads do not create an offline file', async t => {
   const { files, response } = mockDownloads(t);
-  const item = { ...allBreakfasts[0], videoUrl: 'https://example.test/api/breakfasts/peace/media/video' };
+  const item = { ...fixture, videoUrl: 'https://example.test/api/breakfasts/peace/media/video' };
 
   response.status = 404;
   await assert.rejects(downloadBreakfast(item, 'video'), /interrompu/);
@@ -184,40 +195,56 @@ test('HTTP failure, invalid type and partial downloads do not create an offline 
   assert.equal(await getDownloadedBreakfastUri(item.id, 'video'), undefined);
 });
 
-test('the API supplies the same daily source to both screens and keeps the bundled archive', async t => {
+test('the API supplies real Neon/R2 breakfasts without bundled demo items, and returns empty when Neon is empty', async t => {
   mockDownloads(t);
-  const daily = { ...allBreakfasts[0], videoUrl: 'https://example.test/api/breakfasts/peace/media/video' };
+  t.mock.method(globalThis, 'fetch', async url => ({
+    ok: !url.endsWith('/today'),
+    status: url.endsWith('/today') ? 404 : 200,
+    json: async () => [],
+  }));
+  const empty = await loadBreakfastCatalogue(new AbortController().signal);
+  assert.equal(empty.daily, undefined);
+  assert.deepEqual(empty.items, []);
+
+  const daily = {
+    ...fixture,
+    id: 'neon-breakfast-1',
+    title: 'Parole réelle',
+    videoUrl: 'https://example.test/api/breakfasts/neon-breakfast-1/media/video',
+  };
   t.mock.method(globalThis, 'fetch', async url => ({
     ok: true,
-    json: async () => url.endsWith('/today') ? daily : [{ ...daily, videoUrl: undefined }],
+    json: async () => url.endsWith('/today') ? daily : [daily],
   }));
   const catalogue = await loadBreakfastCatalogue(new AbortController().signal);
+  assert.equal(catalogue.daily.id, 'neon-breakfast-1');
   assert.equal(catalogue.daily.videoUrl, daily.videoUrl);
-  assert.equal(catalogue.items.find(item => item.id === daily.id), catalogue.daily);
-  assert.equal(catalogue.items.length, allBreakfasts.length);
-  assert.ok(catalogue.items.find(item => item.id === 'morning'));
+  assert.equal(catalogue.items.length, 1);
+  assert.equal(catalogue.items.find(item => item.id === 'morning'), undefined);
 });
 
-test('a downloaded catalogue video remains playable offline even when its title was never bundled', async t => {
+test('a downloaded publication remains playable offline from the last synced catalogue', async t => {
   const { files } = mockDownloads(t);
-  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
   const item = {
-    ...allBreakfasts[0],
+    ...fixture,
     id: 'dieu-parle',
     title: 'Dieu parle',
     format: 'video',
     videoUrl: 'https://example.test/api/breakfasts/dieu-parle/media/video',
   };
+  serveCatalogue(t, [item]);
+  await loadBreakfastCatalogue(new AbortController().signal);
   const uri = await downloadBreakfast(item, 'video');
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
   const offline = await loadBreakfastCatalogue(new AbortController().signal);
   const saved = offline.items.find(entry => entry.id === item.id);
   assert.equal(saved.title, item.title);
   assert.equal(saved.localVideoUri, uri);
-  assert.equal(saved.videoUrl, undefined);
+  assert.equal(saved.videoUrl, item.videoUrl);
 
   files.delete(uri);
   const missing = await loadBreakfastCatalogue(new AbortController().signal);
-  assert.ok(!missing.items.some(entry => entry.id === item.id));
+  assert.equal(missing.items.find(entry => entry.id === item.id).localVideoUri, undefined);
 });
 
 test('loading a new video prefers its downloaded copy without interrupting the current source', async () => {
@@ -238,4 +265,106 @@ test('loading a new video prefers its downloaded copy without interrupting the c
 
   await open({ id: 'dieu-parle', uri: 'https://example.test/dieu-parle.mp4' });
   assert.deepEqual(loaded, [current.uri, localUri]);
+});
+
+test('native media links use the reachable catalogue origin even if the server advertises localhost', async t => {
+  mockDownloads(t);
+  process.env.EXPO_PUBLIC_API_URL = 'http://192.168.1.40:3000';
+  const remote = {
+    ...fixture,
+    videoUrl: 'http://localhost:3000/api/breakfasts/peace/media/video',
+    thumbnailUrl: 'http://localhost:3000/api/breakfasts/peace/media/thumbnail',
+  };
+  t.mock.method(globalThis, 'fetch', async url => ({
+    ok: true,
+    json: async () => url.endsWith('/today') ? remote : [remote],
+  }));
+  const catalogue = await loadBreakfastCatalogue(new AbortController().signal);
+  assert.equal(catalogue.daily.videoUrl, 'http://192.168.1.40:3000/api/breakfasts/peace/media/video');
+  assert.equal(catalogue.daily.thumbnailUrl, 'http://192.168.1.40:3000/api/breakfasts/peace/media/thumbnail');
+  assert.deepEqual(catalogue.daily.image, { uri: catalogue.daily.thumbnailUrl });
+});
+
+test('the daily video is featured once and the three earlier videos remain in the archive', () => {
+  const { getBreakfastArchive } = require('../lib/breakfast-api.ts');
+  const items = ['today', 'yesterday', 'two-days-ago', 'three-days-ago'].map(id => ({ ...fixture, id }));
+  assert.deepEqual(getBreakfastArchive(items, 'today').map(item => item.id), ['yesterday', 'two-days-ago', 'three-days-ago']);
+  assert.equal(items.length, 4);
+});
+
+test('a downloaded video uses the synced reading and its supplied cover', async t => {
+  const { requests } = mockDownloads(t);
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  const item = {
+    ...fixture,
+    id: 'adorez-dieu-selon-sa-parole',
+    format: 'video',
+    thumbnailUrl: 'https://example.test/api/breakfasts/adorez-dieu-selon-sa-parole/media/thumbnail',
+    coverUrl: 'https://example.test/api/breakfasts/adorez-dieu-selon-sa-parole/media/cover',
+    videoUrl: 'https://example.test/api/breakfasts/adorez-dieu-selon-sa-parole/media/video',
+  };
+  const uri = await downloadBreakfast(item, 'video');
+  const reading = { ...item, format: 'both', text: 'Le texte écrit du même Breakfast.', summary: 'Son introduction.' };
+  serveCatalogue(t, [reading]);
+  await loadBreakfastCatalogue(new AbortController().signal);
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  assert.equal(await downloadBreakfast(reading, 'video'), uri);
+  assert.equal(requests.length, 1);
+
+  const catalogue = await loadBreakfastCatalogue(new AbortController().signal);
+  const saved = catalogue.items.find(entry => entry.id === item.id);
+  assert.equal(saved.format, 'both');
+  assert.equal(saved.text, reading.text);
+  assert.equal(saved.localVideoUri, uri);
+  assert.deepEqual(saved.readingImage, { uri: item.coverUrl });
+  assert.deepEqual(saved.image, { uri: item.thumbnailUrl });
+});
+
+test('the synced catalogue provides the PDF reading and cover offline', async t => {
+  const { response } = mockDownloads(t);
+  response.headers['Content-Type'] = 'application/pdf';
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  const item = {
+    ...fixture,
+    id: 'dieu-parle',
+    format: 'both',
+    text: 'Le contenu écrit de Dieu parle.',
+    coverUrl: 'https://example.test/api/breakfasts/dieu-parle/media/cover',
+    pdfUrl: 'https://example.test/api/breakfasts/dieu-parle/download/pdf',
+  };
+  serveCatalogue(t, [item]);
+  await loadBreakfastCatalogue(new AbortController().signal);
+  await downloadBreakfast(item, 'pdf');
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  const catalogue = await loadBreakfastCatalogue(new AbortController().signal);
+  const saved = catalogue.items.find(entry => entry.id === item.id);
+  assert.equal(saved.text, item.text);
+  assert.equal(saved.format, 'both');
+  assert.equal(saved.localVideoUri, undefined);
+  assert.deepEqual(saved.readingImage, { uri: item.coverUrl });
+});
+
+test('an old download, old cache and out-of-date daily response cannot reintroduce a removed Breakfast', async t => {
+  const { files, metadata } = mockDownloads(t);
+  const old = { ...fixture, id: 'adorez-dieu-selon-sa-parole', title: 'Adorez Dieu selon sa Parole' };
+  const directory = 'file:///documents/';
+  const oldVideo = directory + 'koinonia-' + old.id + '-video.mp4';
+  files.set(oldVideo, 128);
+  metadata.set(oldVideo + '.json', JSON.stringify(old));
+  metadata.set(directory + 'koinonia-catalogue-cache.json', JSON.stringify({ daily: old, items: [old] }));
+  const coverUrl = 'https://example.test/api/breakfasts/peace/media/cover';
+  const published = { ...fixture, coverUrl };
+
+  serveCatalogue(t, [published], old);
+  const { items, daily } = await loadBreakfastCatalogue(new AbortController().signal);
+  assert.deepEqual(items.map(item => item.id), [published.id]);
+  assert.equal(daily.id, published.id);
+  assert.equal(daily.image, undefined);
+  assert.deepEqual(daily.readingImage, { uri: coverUrl });
+  assert.equal(files.has(oldVideo), true);
+
+  serveCatalogue(t, [], old);
+  await loadBreakfastCatalogue(new AbortController().signal);
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  assert.deepEqual(await loadBreakfastCatalogue(new AbortController().signal), { daily: undefined, items: [] });
 });

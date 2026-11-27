@@ -67,7 +67,7 @@ export function BreakfastVideoPlayer({ breakfast, playback: { player, load }, on
 
   return (
     <View style={s.frame}>
-      <Image source={breakfast.image} resizeMode="cover" style={[StyleSheet.absoluteFill, s.poster]} />
+      {breakfast.image && <Image source={breakfast.image} resizeMode="cover" style={[StyleSheet.absoluteFill, s.poster]} />}
       {uri && (
         <VideoView
           player={player}

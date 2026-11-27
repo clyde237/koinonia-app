@@ -7,11 +7,14 @@ import {
   Image,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   Share,
   StyleSheet,
+  type StyleProp,
   Text,
   View,
+  type ViewStyle,
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -40,15 +43,18 @@ import type { BreakfastItem } from '../data/breakfasts';
 import { BreakfastVideoPlayer, type BreakfastPlayback } from './BreakfastVideoPlayer';
 import { BreakfastCardActions } from './BreakfastCardActions';
 import type { DownloadRequest } from './DownloadModal';
-import { formatBreakfastShare, hasBreakfastVideo } from '../lib/breakfast-api';
+import { formatBreakfastShare, getBreakfastArchive, hasBreakfastVideo } from '../lib/breakfast-api';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 
 type Props = {
-  dailyBreakfast: BreakfastItem;
+  dailyBreakfast?: BreakfastItem;
   breakfasts: BreakfastItem[];
   playback: BreakfastPlayback;
   onDownload: (request: DownloadRequest) => void;
+  loading?: boolean;
+  refreshing?: boolean;
+  onRefresh?: () => void;
   onBack?: () => void;
   onOpenProfile?: () => void;
   onOpenNotifications?: () => void;
@@ -73,13 +79,36 @@ function FlameWatermark() {
   );
 }
 
-const CATEGORIES = ['Tous', 'Paix', 'Foi', 'Repos', 'Grâce', 'Prière', 'Direction'];
+function ReadingCover({ uri, style }: { uri: string; style?: StyleProp<ViewStyle> }) {
+  const [aspectRatio, setAspectRatio] = useState(16 / 9);
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <View style={[style, { aspectRatio }]}>
+      <Image
+        source={{ uri }}
+        accessibilityLabel="Couverture du Breakfast"
+        resizeMode="contain"
+        style={{ width: '100%', height: '100%' }}
+        onError={() => setFailed(true)}
+        onLoad={({ nativeEvent: { source } }) => {
+          if (source.width > 0 && source.height > 0) {
+            setAspectRatio(Math.min(3, Math.max(0.6, source.width / source.height)));
+          }
+        }}
+      />
+    </View>
+  );
+}
 
 export function BreakfastsScreen({
   dailyBreakfast,
   breakfasts,
   playback,
   onDownload,
+  loading = false,
+  refreshing = false,
+  onRefresh,
   onBack,
   onOpenProfile,
   onOpenNotifications,
@@ -105,13 +134,18 @@ export function BreakfastsScreen({
   const playingBreakfast = breakfasts.find(item => item.id === watchingId && hasBreakfastVideo(item))
     ?? (hasBreakfastVideo(dailyBreakfast) ? dailyBreakfast : breakfasts.find(hasBreakfastVideo))
     ?? dailyBreakfast;
-  const readingBreakfast = dailyBreakfast.format !== 'video' ? dailyBreakfast
+  const readingBreakfast = watchingId && playingBreakfast && playingBreakfast.format !== 'video' ? playingBreakfast
+    : dailyBreakfast && dailyBreakfast.format !== 'video' ? dailyBreakfast
     : breakfasts.find(item => item.format !== 'video') ?? dailyBreakfast;
-  const selectedBreakfast = readingId === dailyBreakfast.id
+  const selectedBreakfast = dailyBreakfast && readingId === dailyBreakfast.id
     ? dailyBreakfast
     : breakfasts.find(item => item.id === readingId);
   const heroBreakfast = activeMode === 'watch' ? playingBreakfast : readingBreakfast;
-  const showPlayer = activeMode === 'watch' && hasBreakfastVideo(heroBreakfast);
+  const showPlayer = Boolean(activeMode === 'watch' && heroBreakfast && hasBreakfastVideo(heroBreakfast));
+  const categories = useMemo(() => {
+    const dynamicTags = Array.from(new Set(breakfasts.flatMap(item => item.tags)));
+    return ['Tous', ...dynamicTags];
+  }, [breakfasts]);
 
   const feedRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
@@ -166,9 +200,13 @@ export function BreakfastsScreen({
   }, [activeMode, breakfasts, searchQuery, selectedTag]);
 
   // Breakfast du jour à la une (affiché si pas de recherche spécifique ou s'il fait partie des résultats)
-  const showHero = (showPlayer && !!watchingId)
+  const showHero = Boolean(heroBreakfast) && (
+    (showPlayer && !!watchingId)
     || (!searchQuery.trim() && selectedTag === 'Tous')
-    || filteredBreakfasts.some(item => item.id === heroBreakfast.id);
+    || filteredBreakfasts.some(item => item.id === heroBreakfast?.id)
+  );
+
+  const archiveBreakfasts = getBreakfastArchive(filteredBreakfasts, activeMode === 'watch' ? dailyBreakfast?.id : heroBreakfast?.id);
 
   const handleShare = async (item: BreakfastItem) => {
     try {
@@ -309,12 +347,12 @@ export function BreakfastsScreen({
                   </View>
 
                   <Text style={s.detailTitle}>{selectedBreakfast.title}</Text>
-                  <Text style={s.authorLine}>Par {selectedBreakfast.author}</Text>
+                  {!!selectedBreakfast.author && <Text style={s.authorLine}>Par {selectedBreakfast.author}</Text>}
 
                   {/* Référence biblique */}
                   <View style={s.verseBanner}>
                     <Text style={s.verseRef}>{selectedBreakfast.scriptureRef}</Text>
-                    <Text style={s.verseExcerpt}>{selectedBreakfast.scriptureText}</Text>
+                    {!!selectedBreakfast.scriptureText && <Text style={s.verseExcerpt}>{selectedBreakfast.scriptureText}</Text>}
                   </View>
 
                   {/* Description et points clés */}
@@ -341,30 +379,24 @@ export function BreakfastsScreen({
                   <Text accessibilityRole="header" style={s.readingMainTitle}>
                     {selectedBreakfast.title}
                   </Text>
-                  <Text style={s.readingAuthorText}>Par {selectedBreakfast.author}</Text>
+                  {!!selectedBreakfast.author && <Text style={s.readingAuthorText}>Par {selectedBreakfast.author}</Text>}
                 </View>
 
                 {/* Vignette d'illustration contenue et encadrée (sans aucun texte par-dessus) */}
-                <View style={s.readingVignette}>
-                  <Image
-                    source={selectedBreakfast.image}
-                    resizeMode="cover"
-                    style={s.readingVignetteImage}
-                  />
-                </View>
+                {selectedBreakfast.coverUrl && <ReadingCover key={selectedBreakfast.coverUrl} uri={selectedBreakfast.coverUrl} style={s.readingVignette} />}
 
                 <View style={s.detailContent}>
                   {/* Encart du verset style livre */}
-                  <View style={s.scriptureBookBox}>
-                    <Text style={s.quoteSymbol}>“</Text>
-                    <Text style={s.scriptureBookText}>
-                      {selectedBreakfast.scriptureText}
-                    </Text>
-                    <Text style={s.scriptureBookRef}>— {selectedBreakfast.scriptureRef}</Text>
-                  </View>
+                  {!!selectedBreakfast.scriptureRef && (
+                    <View style={s.scriptureBookBox}>
+                      {!!selectedBreakfast.scriptureText && <Text style={s.scriptureBookText}>{selectedBreakfast.scriptureText}</Text>}
+                      <Text style={s.scriptureBookRef}>{selectedBreakfast.scriptureRef}</Text>
+                    </View>
+                  )}
 
                   {/* Texte de la méditation */}
                   <View style={s.meditationBody}>
+                    {!!selectedBreakfast.summary && <Text style={s.meditationParagraph}>{selectedBreakfast.summary}</Text>}
                     {selectedBreakfast.text.split('\n\n').map((paragraph, idx) => (
                       <Text key={idx} style={s.meditationParagraph}>
                         {paragraph}
@@ -373,13 +405,13 @@ export function BreakfastsScreen({
                   </View>
 
                   {/* Encadré : Prière du jour */}
-                  <View style={s.prayerCard}>
+                  {!!selectedBreakfast.prayer && <View style={s.prayerCard}>
                     <View style={s.prayerHeader}>
                       <Sparkles size={18} color={c.action} />
                       <Text style={s.prayerTitle}>Prière du jour</Text>
                     </View>
                     <Text style={s.prayerBody}>{selectedBreakfast.prayer}</Text>
-                  </View>
+                  </View>}
 
                   {/* Action Télécharger le PDF */}
                   <Pressable
@@ -408,6 +440,9 @@ export function BreakfastsScreen({
         <ScrollView
           ref={feedRef}
           showsVerticalScrollIndicator={false}
+          refreshControl={onRefresh ? (
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.action} colors={[c.action]} />
+          ) : undefined}
           contentContainerStyle={[
             s.feedContainer,
             { paddingHorizontal: gutter, paddingBottom: navHeight + insets.bottom + 36 },
@@ -495,7 +530,7 @@ export function BreakfastsScreen({
             style={s.chipScroller}
             contentContainerStyle={s.chipScrollerContent}
           >
-            {CATEGORIES.map(category => {
+            {categories.map(category => {
               const selected = selectedTag === category;
               return (
                 <Pressable
@@ -523,7 +558,7 @@ export function BreakfastsScreen({
             })}
           </ScrollView>
 
-          {showHero && (
+          {showHero && heroBreakfast && (
             <View style={s.heroSection}>
               <View style={[s.heroCard, !showPlayer && { minHeight: compact ? 260 : 280 }]}>
                 {showPlayer ? (
@@ -537,13 +572,18 @@ export function BreakfastsScreen({
                   />
                 ) : (
                   <>
-                    <Image source={heroBreakfast.image} resizeMode="cover" style={[StyleSheet.absoluteFill, s.coverImage]} />
-                    <LinearGradient
+                    {activeMode === 'read' && heroBreakfast.coverUrl && (
+                      <ReadingCover key={heroBreakfast.coverUrl} uri={heroBreakfast.coverUrl} />
+                    )}
+                    {activeMode === 'watch' && heroBreakfast.image && (
+                      <Image source={heroBreakfast.image} resizeMode="cover" style={[StyleSheet.absoluteFill, s.coverImage]} />
+                    )}
+                    {activeMode !== 'read' && <LinearGradient
                       colors={['rgba(17,26,42,0.15)', 'rgba(13,27,29,0.5)', 'rgba(8,23,24,0.95)']}
                       locations={[0, 0.35, 1]}
                       style={[StyleSheet.absoluteFill, s.coverImage]}
-                    />
-                    <FlameWatermark />
+                    />}
+                    {activeMode !== 'read' && <FlameWatermark />}
                     <View style={s.heroContent}>
                       <View style={s.heroTopRow}>
                         <View style={s.dailyBadge}><Text style={s.dailyBadgeText}>Breakfast du jour</Text></View>
@@ -574,8 +614,8 @@ export function BreakfastsScreen({
             <View style={s.archiveHeadingRow}>
               <Text accessibilityRole="header" style={s.archiveTitle}>
                 {searchQuery.trim()
-                  ? `Résultats (${filteredBreakfasts.length})`
-                  : 'Tous les Breakfasts'}
+                  ? `Résultats (${archiveBreakfasts.length})`
+                  : 'Breakfasts précédents'}
               </Text>
               {searchQuery.trim().length > 0 && (
                 <Pressable
@@ -589,32 +629,56 @@ export function BreakfastsScreen({
               )}
             </View>
 
-            {/* ÉTAT VIDE SI RECHERCHE SANS RÉSULTATS */}
-            {filteredBreakfasts.length === 0 ? (
+            {/* ÉTAT VIDE SI RECHERCHE SANS RÉSULTATS OU CATALOGUE NEON VIDE */}
+            {archiveBreakfasts.length === 0 ? (
               <View style={s.emptyState}>
                 <View style={s.emptyIconCircle}>
                   <BookOpen size={36} color={c.action} strokeWidth={1.5} />
                 </View>
-                <Text style={s.emptyTitle}>Aucun Breakfast trouvé</Text>
-                <Text style={s.emptySubtitle}>
-                  Aucune méditation ne correspond à « {searchQuery} ». Essayez avec un mot-clé comme
-                  « paix », « foi », ou une référence comme « Jean 15 ».
+                <Text style={s.emptyTitle}>
+                  {loading
+                    ? 'Chargement des Breakfasts…'
+                    : searchQuery.trim() || selectedTag !== 'Tous'
+                      ? 'Aucun Breakfast trouvé'
+                      : breakfasts.length === 0
+                        ? 'Aucun Breakfast publié pour le moment'
+                        : 'Aucun autre Breakfast'}
                 </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Réinitialiser la recherche"
-                  onPress={() => {
-                    setSearchQuery('');
-                    setSelectedTag('Tous');
-                  }}
-                  style={({ pressed }) => [s.emptyResetBtn, pressed && s.pressed]}
-                >
-                  <Text style={s.emptyResetBtnText}>Voir tout l’historique</Text>
-                </Pressable>
+                <Text style={s.emptySubtitle}>
+                  {loading
+                    ? 'Récupération des publications depuis Neon et Cloudflare R2…'
+                    : searchQuery.trim()
+                      ? `Aucune méditation ne correspond à « ${searchQuery} ».`
+                      : breakfasts.length === 0
+                        ? 'Publiez un Breakfast texte ou vidéo depuis Koinonia Admin pour qu’il apparaisse ici.'
+                        : 'Dès que d’autres Breakfasts seront publiés, vous les retrouverez ici.'}
+                </Text>
+                {(searchQuery.trim() || selectedTag !== 'Tous') ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Réinitialiser la recherche"
+                    onPress={() => {
+                      setSearchQuery('');
+                      setSelectedTag('Tous');
+                    }}
+                    style={({ pressed }) => [s.emptyResetBtn, pressed && s.pressed]}
+                  >
+                    <Text style={s.emptyResetBtnText}>Voir tout l’historique</Text>
+                  </Pressable>
+                ) : onRefresh ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Actualiser les Breakfasts"
+                    onPress={onRefresh}
+                    style={({ pressed }) => [s.emptyResetBtn, pressed && s.pressed]}
+                  >
+                    <Text style={s.emptyResetBtnText}>Actualiser</Text>
+                  </Pressable>
+                ) : null}
               </View>
             ) : (
               // CARTES DES BREAKFASTS
-              filteredBreakfasts.map(item => (
+              archiveBreakfasts.map(item => (
                 <Pressable
                   key={item.id}
                   accessibilityRole="button"
@@ -631,7 +695,7 @@ export function BreakfastsScreen({
                 >
                   {/* Miniature avec badge vidéo ou lecture */}
                   <View style={s.thumbnailWrapper}>
-                    <Image source={item.image} style={s.thumbnailImage} resizeMode="cover" />
+                    <Image source={activeMode === 'read' ? item.readingImage : item.image} style={s.thumbnailImage} resizeMode="cover" />
                     <LinearGradient
                       pointerEvents="none"
                       colors={['transparent', 'rgba(8,23,24,0.6)']}
@@ -1099,7 +1163,6 @@ function createBreakfastStyles(c: ThemeColors, isDark: boolean) {
   },
   readingVignette: {
     marginHorizontal: 20,
-    height: 180,
     borderRadius: 20,
     overflow: 'hidden',
     backgroundColor: '#1B293D',
@@ -1111,10 +1174,6 @@ function createBreakfastStyles(c: ThemeColors, isDark: boolean) {
     shadowOpacity: 0.08,
     shadowRadius: 8,
     elevation: 3,
-  },
-  readingVignetteImage: {
-    width: '100%',
-    height: '100%',
   },
   detailContent: {
     paddingHorizontal: 20,

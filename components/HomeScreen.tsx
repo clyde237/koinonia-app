@@ -1,10 +1,10 @@
 /** @jsxImportSource react */
 // Cet écran utilise StyleSheet : conserver les callbacks natifs de Pressable.
 // NativeWind 4 les intercepte et perd leurs styles (flex, arrondis, dimensions).
-import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
-  AccessibilityInfo, Alert, BackHandler, Image, Modal, Platform, Pressable,
-  ScrollView, Share, StyleSheet, Text, View, useWindowDimensions,
+  AccessibilityInfo, ActivityIndicator, Alert, AppState, BackHandler, Image, Modal, Platform, Pressable,
+  RefreshControl, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -25,7 +25,12 @@ import {
   formatShareDailyVerse,
   getOfflineDailyVerse,
 } from '../lib/daily-verse';
-import { formatBreakfastShare, hasBreakfastVideo, loadBreakfastCatalogue, offlineBreakfastCatalogue } from '../lib/breakfast-api';
+import {
+  emptyBreakfastCatalogue,
+  formatBreakfastShare,
+  hasBreakfastVideo,
+  loadBreakfastCatalogue,
+} from '../lib/breakfast-api';
 import { BreakfastVideoPlayer, useBreakfastPlayer } from './BreakfastVideoPlayer';
 import { BreakfastCardActions } from './BreakfastCardActions';
 import { DownloadModal, type DownloadRequest } from './DownloadModal';
@@ -126,24 +131,47 @@ export function HomeScreen(props: Props) {
   const [navHeight, setNavHeight] = useState(80);
   const [dailyVerse, setDailyVerse] = useState<DailyVerse>(() => getOfflineDailyVerse());
   const [downloadRequest, setDownloadRequest] = useState<DownloadRequest | null>(null);
-  const [{ daily: fullDailyBreakfast, items: breakfasts }, setBreakfastCatalogue] = useState(offlineBreakfastCatalogue);
+  const [{ daily: fullDailyBreakfast, items: breakfasts }, setBreakfastCatalogue] = useState(emptyBreakfastCatalogue);
+  const [breakfastLoading, setBreakfastLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const breakfastRequest = useRef<AbortController | null>(null);
   const playback = useBreakfastPlayer();
   const hasDailyVideo = hasBreakfastVideo(fullDailyBreakfast);
-  const recentBreakfasts = breakfasts.filter(item => item.id !== fullDailyBreakfast.id).slice(0, 3);
+  const recentBreakfasts = fullDailyBreakfast
+    ? breakfasts.filter(item => item.id !== fullDailyBreakfast.id).slice(0, 3)
+    : [];
+
+  const syncBreakfasts = useCallback((isPull = false) => {
+    breakfastRequest.current?.abort();
+    const controller = new AbortController();
+    breakfastRequest.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    if (isPull) setRefreshing(true);
+    void loadBreakfastCatalogue(controller.signal)
+      .then(catalogue => {
+        if (breakfastRequest.current === controller) setBreakfastCatalogue(catalogue);
+      })
+      .finally(() => {
+        clearTimeout(timeout);
+        if (breakfastRequest.current === controller) {
+          breakfastRequest.current = null;
+          setBreakfastLoading(false);
+          setRefreshing(false);
+        }
+      });
+  }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
-    let active = true;
-    void loadBreakfastCatalogue(controller.signal).then(catalogue => {
-      if (active) setBreakfastCatalogue(catalogue);
-    }).finally(() => clearTimeout(timeout));
+    syncBreakfasts();
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') syncBreakfasts();
+    });
     return () => {
-      active = false;
-      controller.abort();
-      clearTimeout(timeout);
+      breakfastRequest.current?.abort();
+      breakfastRequest.current = null;
+      sub.remove();
     };
-  }, []);
+  }, [syncBreakfasts]);
 
   const feed = useRef<ComponentRef<typeof ScrollView>>(null);
   const blurTarget = useRef<ComponentRef<typeof View> | null>(null);
@@ -252,6 +280,7 @@ export function HomeScreen(props: Props) {
   };
 
   const shareDailyBreakfast = async () => {
+    if (!fullDailyBreakfast) return;
     try {
       await Share.share({
         title: fullDailyBreakfast.title,
@@ -303,6 +332,14 @@ export function HomeScreen(props: Props) {
             <ScrollView
               ref={feed}
               showsVerticalScrollIndicator={false}
+              refreshControl={
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={() => { syncBreakfasts(true); }}
+                  tintColor={c.action}
+                  colors={[c.action]}
+                />
+              }
               style={{ backgroundColor: 'transparent' }}
               contentContainerStyle={[s.feed, { paddingHorizontal: gutter, paddingBottom: navHeight + bottom + 32 }]}
             >
@@ -323,33 +360,80 @@ export function HomeScreen(props: Props) {
               </Text>
             </View>
 
-            <View style={[s.hero, !hasDailyVideo && { minHeight: compact ? 280 : 296 }]}>
-              {hasDailyVideo ? (
-                <BreakfastVideoPlayer
-                  key={fullDailyBreakfast.id}
-                  breakfast={fullDailyBreakfast}
-                  playback={playback}
-                  onRead={fullDailyBreakfast.format === 'video' ? undefined : () => openBreakfast(fullDailyBreakfast, 'read')}
-                  onShare={shareDailyBreakfast}
-                  onDownload={() => setDownloadRequest({ item: fullDailyBreakfast, mode: 'all' })}
-                />
+            <View style={[s.hero, !hasDailyVideo && { minHeight: compact ? 240 : 256 }]}>
+              {fullDailyBreakfast ? (
+                hasDailyVideo ? (
+                  <BreakfastVideoPlayer
+                    key={fullDailyBreakfast.id}
+                    breakfast={fullDailyBreakfast}
+                    playback={playback}
+                    onRead={fullDailyBreakfast.format === 'video' ? undefined : () => openBreakfast(fullDailyBreakfast, 'read')}
+                    onShare={shareDailyBreakfast}
+                    onDownload={() => setDownloadRequest({ item: fullDailyBreakfast, mode: 'all' })}
+                  />
+                ) : (
+                  <>
+                    {fullDailyBreakfast.readingImage && <Image source={fullDailyBreakfast.readingImage} resizeMode="cover" style={[StyleSheet.absoluteFill, s.coverImage]} />}
+                    <LinearGradient colors={['rgba(17,26,42,0.12)', 'rgba(13,27,29,0.45)', 'rgba(8,23,24,0.96)']} locations={[0, 0.3, 1]} style={[StyleSheet.absoluteFill, s.coverImage]} />
+                    <FlameWatermark />
+                    <View style={s.heroContent}>
+                      <View style={s.dailyBadge}><Text style={s.dailyBadgeText}>Breakfast du jour</Text></View>
+                      <View style={s.heroSpacer} />
+                      <Text accessibilityRole="header" textBreakStrategy="balanced" lineBreakStrategyIOS="push-out" style={[s.heroTitle, compact && s.heroTitleCompact]}>
+                        {fullDailyBreakfast.title}
+                      </Text>
+                      <View style={s.duration}><Clock3 size={17} color="white" strokeWidth={1.5} /><Text style={s.heroMeta}>{fullDailyBreakfast.readTime}</Text></View>
+                      <BreakfastCardActions
+                        onRead={() => openBreakfast(fullDailyBreakfast, 'read')}
+                        onShare={shareDailyBreakfast}
+                        onDownload={() => setDownloadRequest({ item: fullDailyBreakfast, mode: 'all' })}
+                      />
+                    </View>
+                  </>
+                )
               ) : (
                 <>
-                  <Image source={fullDailyBreakfast.image} resizeMode="cover" style={[StyleSheet.absoluteFill, s.coverImage]} />
-                  <LinearGradient colors={['rgba(17,26,42,0.12)', 'rgba(13,27,29,0.45)', 'rgba(8,23,24,0.96)']} locations={[0, 0.3, 1]} style={[StyleSheet.absoluteFill, s.coverImage]} />
+                  <LinearGradient colors={['rgba(17,26,42,0.35)', 'rgba(13,27,29,0.72)', 'rgba(8,23,24,0.96)']} locations={[0, 0.4, 1]} style={[StyleSheet.absoluteFill, s.coverImage]} />
                   <FlameWatermark />
                   <View style={s.heroContent}>
                     <View style={s.dailyBadge}><Text style={s.dailyBadgeText}>Breakfast du jour</Text></View>
                     <View style={s.heroSpacer} />
-                    <Text accessibilityRole="header" textBreakStrategy="balanced" lineBreakStrategyIOS="push-out" style={[s.heroTitle, compact && s.heroTitleCompact]}>
-                      {fullDailyBreakfast.title}
-                    </Text>
-                    <View style={s.duration}><Clock3 size={17} color="white" strokeWidth={1.5} /><Text style={s.heroMeta}>{fullDailyBreakfast.readTime}</Text></View>
-                    <BreakfastCardActions
-                      onRead={() => openBreakfast(fullDailyBreakfast, 'read')}
-                      onShare={shareDailyBreakfast}
-                      onDownload={() => setDownloadRequest({ item: fullDailyBreakfast, mode: 'all' })}
-                    />
+                    {breakfastLoading ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                        <ActivityIndicator color="white" />
+                        <Text style={s.heroMeta}>Chargement depuis Neon & Cloudflare R2…</Text>
+                      </View>
+                    ) : (
+                      <>
+                        <Text accessibilityRole="header" textBreakStrategy="balanced" lineBreakStrategyIOS="push-out" style={[s.heroTitle, compact && s.heroTitleCompact]}>
+                          Aucun Breakfast publié pour le moment
+                        </Text>
+                        <Text style={[s.heroMeta, { marginBottom: 14 }]}>
+                          Dès qu’un Breakfast sera publié depuis Koinonia Admin, il apparaîtra ici automatiquement.
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Actualiser les Breakfasts"
+                          onPress={() => { syncBreakfasts(true); }}
+                          style={({ pressed }) => [
+                            {
+                              alignSelf: 'flex-start',
+                              paddingHorizontal: 18,
+                              minHeight: 46,
+                              borderRadius: 12,
+                              borderWidth: 1,
+                              borderColor: 'rgba(255,255,255,0.5)',
+                              backgroundColor: 'rgba(255,255,255,0.14)',
+                              justifyContent: 'center',
+                              alignItems: 'center',
+                            },
+                            pressed && s.pressed,
+                          ]}
+                        >
+                          <Text style={{ fontFamily: fonts.heading, fontSize: 14, color: c.onHero }}>Actualiser</Text>
+                        </Pressable>
+                      </>
+                    )}
                   </View>
                 </>
               )}
@@ -375,21 +459,23 @@ export function HomeScreen(props: Props) {
               </Pressable>
             </View>
 
-            <View style={s.section}>
-              <SectionTitle actionLabel="Voir tous les Breakfasts" action={() => { setSelectedBreakfastId(undefined); setBreakfastInitialTab('watch'); setCurrentScreen('breakfasts'); }}>Derniers Breakfasts</SectionTitle>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -gutter }} contentContainerStyle={{ paddingHorizontal: gutter, gap: 12 }}>
-                {recentBreakfasts.map(item => (
-                  <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`${hasBreakfastVideo(item) ? 'Regarder' : 'Lire'} ${item.title}, ${item.duration}`} onPress={() => openBreakfast(item, hasBreakfastVideo(item) ? 'watch' : 'read')} style={({ pressed }) => [s.recentCard, { width: compact ? 158 : 174 }, pressed && s.pressed]}>
-                    <Image source={item.image} style={[StyleSheet.absoluteFill, s.coverImage]} resizeMode="cover" />
-                    <LinearGradient pointerEvents="none" colors={['rgba(17,26,42,0.02)', 'rgba(8,23,24,0.92)']} style={StyleSheet.absoluteFill} />
-                    <View style={s.recentContent}>
-                      <View style={s.formatIcon}>{hasBreakfastVideo(item) ? <CirclePlay size={30} color="white" strokeWidth={1.5} /> : <BookOpen size={22} color="white" strokeWidth={1.5} />}</View>
-                      <Text style={s.recentTitle}>{item.title}</Text>
-                    </View>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            </View>
+            {recentBreakfasts.length > 0 && (
+              <View style={s.section}>
+                <SectionTitle actionLabel="Voir tous les Breakfasts" action={() => { setSelectedBreakfastId(undefined); setBreakfastInitialTab('watch'); syncBreakfasts(false); setCurrentScreen('breakfasts'); }}>Derniers Breakfasts</SectionTitle>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -gutter }} contentContainerStyle={{ paddingHorizontal: gutter, gap: 12 }}>
+                  {recentBreakfasts.map(item => (
+                    <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`${hasBreakfastVideo(item) ? 'Regarder' : 'Lire'} ${item.title}, ${item.duration}`} onPress={() => openBreakfast(item, hasBreakfastVideo(item) ? 'watch' : 'read')} style={({ pressed }) => [s.recentCard, { width: compact ? 158 : 174 }, pressed && s.pressed]}>
+                      {item.image && <Image source={item.image} style={[StyleSheet.absoluteFill, s.coverImage]} resizeMode="cover" />}
+                      <LinearGradient pointerEvents="none" colors={['rgba(17,26,42,0.02)', 'rgba(8,23,24,0.92)']} style={StyleSheet.absoluteFill} />
+                      <View style={s.recentContent}>
+                        <View style={s.formatIcon}>{hasBreakfastVideo(item) ? <CirclePlay size={30} color="white" strokeWidth={1.5} /> : <BookOpen size={22} color="white" strokeWidth={1.5} />}</View>
+                        <Text style={s.recentTitle}>{item.title}</Text>
+                      </View>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
+            )}
 
             <View style={s.section}>
               <SectionTitle actionLabel="Voir toutes les communautés" action={() => { setSelectedGroupId(undefined); setCurrentScreen('groups'); }}>Mes communautés</SectionTitle>
@@ -411,7 +497,6 @@ export function HomeScreen(props: Props) {
               <Text style={[s.libraryTitle, s.grow]}>Bibliothèque</Text>
               <View style={s.neutralBadge}><Text style={s.badgeText}>À venir</Text></View>
             </View>
-            <Text style={s.demoNote}>Aperçu · Contenus de démonstration</Text>
           </ScrollView>
         ) : currentScreen === 'breakfasts' ? (
           <BreakfastsScreen
@@ -419,6 +504,9 @@ export function HomeScreen(props: Props) {
             breakfasts={breakfasts}
             playback={playback}
             onDownload={setDownloadRequest}
+            loading={breakfastLoading}
+            refreshing={refreshing}
+            onRefresh={() => { syncBreakfasts(true); }}
             onBack={() => setCurrentScreen('home')}
             onOpenProfile={() => setCurrentScreen('settings')}
             onOpenNotifications={() => setIsNotifMenuOpen(true)}
@@ -486,12 +574,14 @@ export function HomeScreen(props: Props) {
         currentTab={currentScreen}
         onSelectTab={tab => {
           if (tab === 'home') {
+            syncBreakfasts(false);
             if (currentScreen === 'home') {
               feed.current?.scrollTo({ y: 0, animated: false });
             } else {
               setCurrentScreen('home');
             }
           } else if (tab === 'breakfasts') {
+            syncBreakfasts(false);
             setSelectedBreakfastId(undefined);
             setBreakfastInitialTab('watch');
             setCurrentScreen('breakfasts');
@@ -540,7 +630,7 @@ export function HomeScreen(props: Props) {
                 </> : <Text style={s.detailBody}>{sheet.item.text}</Text>}
                 <Text style={s.detailMeta}>Méditation de démonstration</Text>
               </>}
-              {sheet?.kind === 'breakfasts' && [fullDailyBreakfast, ...recentBreakfasts].map(item => <Pressable key={item.id} accessibilityRole="button" onPress={() => openBreakfast(item, hasBreakfastVideo(item) ? 'watch' : 'read')} style={({ pressed }) => [s.previewRow, pressed && s.pressed]}><Image source={item.image} style={s.communityImage} /><View style={s.grow}><Text style={s.communityName}>{item.title}</Text><Text style={s.detailMeta}>{item.duration} · {hasBreakfastVideo(item) ? 'Vidéo' : 'Lecture'}</Text></View><ChevronRight size={20} color={c.action} /></Pressable>)}
+              {sheet?.kind === 'breakfasts' && [...(fullDailyBreakfast ? [fullDailyBreakfast] : []), ...recentBreakfasts].map(item => <Pressable key={item.id} accessibilityRole="button" onPress={() => openBreakfast(item, hasBreakfastVideo(item) ? 'watch' : 'read')} style={({ pressed }) => [s.previewRow, pressed && s.pressed]}><Image source={item.image} style={s.communityImage} /><View style={s.grow}><Text style={s.communityName}>{item.title}</Text><Text style={s.detailMeta}>{item.duration} · {hasBreakfastVideo(item) ? 'Vidéo' : 'Lecture'}</Text></View><ChevronRight size={20} color={c.action} /></Pressable>)}
               {sheet?.kind === 'groups' && <><Text style={s.detailBody}>Retrouvez les communautés découvertes pendant votre accueil.</Text>{homeCommunities.map(communityRow)}</>}
               {community && <>
                 <Image source={community.image} style={s.detailImage} />

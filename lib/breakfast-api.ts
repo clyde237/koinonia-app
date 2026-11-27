@@ -1,4 +1,4 @@
-import { allBreakfasts, dailyFeaturedBreakfast, type BreakfastItem } from '../data/breakfasts';
+import type { BreakfastItem } from '../data/breakfasts';
 
 function getApiUrl(): string {
   if (process.env.EXPO_PUBLIC_API_URL) return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
@@ -8,9 +8,12 @@ function getApiUrl(): string {
   return `http://${host}:3000`;
 }
 
-type Catalogue = { daily: BreakfastItem; items: BreakfastItem[] };
-type CatalogueItem = Omit<BreakfastItem, 'image'>;
+export type Catalogue = { daily?: BreakfastItem; items: BreakfastItem[] };
+type CatalogueItem = Omit<BreakfastItem, 'image' | 'readingImage'>;
+type RawCatalogueCache = { daily?: CatalogueItem; items: CatalogueItem[] };
 export type DownloadFormat = 'video' | 'audio' | 'pdf';
+
+const CACHE_FILE = 'koinonia-published-breakfasts-v2.json';
 
 const formats = {
   video: { extension: 'mp4', mimeType: 'video/mp4', url: 'videoUrl' },
@@ -18,18 +21,45 @@ const formats = {
   pdf: { extension: 'pdf', mimeType: 'application/pdf', url: 'pdfUrl' },
 } as const;
 
-export const offlineBreakfastCatalogue: Catalogue = {
-  daily: dailyFeaturedBreakfast,
-  items: allBreakfasts,
+export const emptyBreakfastCatalogue: Catalogue = {
+  daily: undefined,
+  items: [],
 };
 
-function decorateItem(item: CatalogueItem): BreakfastItem {
-  const image = allBreakfasts.find(local => local.id === item.id)?.image ?? dailyFeaturedBreakfast.image;
-  return { ...item, image };
+function resolveMediaUrl(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const apiUrl = getApiUrl();
+  if (!apiUrl) return value;
+  const url = new URL(value, apiUrl);
+  // Les médias de cette API suivent la même adresse réseau que le catalogue.
+  return url.pathname.startsWith('/api/breakfasts/') ? apiUrl + url.pathname + url.search : value;
 }
 
-export function hasBreakfastVideo(item: BreakfastItem): boolean {
-  return !!(item.videoUrl || item.localVideoUri);
+function decorateItem(item: CatalogueItem): BreakfastItem {
+  const thumbnailUrl = resolveMediaUrl(item.thumbnailUrl);
+  const coverUrl = resolveMediaUrl(item.coverUrl);
+  const imageUrl = item.format === 'text' ? coverUrl : thumbnailUrl;
+  const image = imageUrl ? { uri: imageUrl } : undefined;
+  const readingImage = coverUrl ? { uri: coverUrl } : undefined;
+  return {
+    ...item,
+    tags: Array.isArray(item.tags) ? item.tags : [],
+    image,
+    readingImage,
+    thumbnailUrl,
+    coverUrl,
+    videoUrl: resolveMediaUrl(item.videoUrl),
+    audioUrl: resolveMediaUrl(item.audioUrl),
+    pdfUrl: resolveMediaUrl(item.pdfUrl),
+  };
+}
+
+export function getBreakfastArchive(items: BreakfastItem[], featuredId?: string): BreakfastItem[] {
+  return featuredId ? items.filter(item => item.id !== featuredId) : items;
+}
+
+export function hasBreakfastVideo(item: BreakfastItem | undefined): boolean {
+  return !!(item && (item.videoUrl || item.localVideoUri));
 }
 
 export function formatBreakfastShare(item: BreakfastItem): string {
@@ -37,64 +67,69 @@ export function formatBreakfastShare(item: BreakfastItem): string {
     .filter(Boolean).join('\n\n');
 }
 
-async function getSavedVideoBreakfasts(): Promise<BreakfastItem[]> {
+async function readCatalogueCache(): Promise<Catalogue> {
   try {
     const fs = await import('expo-file-system/legacy');
-    const directory = fs.documentDirectory;
-    if (!directory) return [];
-    const entries = await fs.readDirectoryAsync(directory);
-    const items = await Promise.all(entries
-      .filter(name => name.startsWith('koinonia-') && name.endsWith('-video.mp4.json'))
-      .map(async name => {
-        try {
-          const item = JSON.parse(await fs.readAsStringAsync(directory + name)) as CatalogueItem;
-          if (item.format !== 'video' || typeof item.id !== 'string' || name !== filename(item.id, 'video') + '.json') {
-            return undefined;
-          }
-          const localVideoUri = await getDownloadedBreakfastUri(item.id, 'video');
-          return localVideoUri ? { ...decorateItem(item), localVideoUri } : undefined;
-        } catch {
-          return undefined;
-        }
-      }));
-    return items.filter(item => item !== undefined);
+    if (!fs.documentDirectory) return emptyBreakfastCatalogue;
+    const raw = await fs.readAsStringAsync(fs.documentDirectory + CACHE_FILE);
+    const parsed = JSON.parse(raw) as RawCatalogueCache;
+    if (!parsed || !Array.isArray(parsed.items)) return emptyBreakfastCatalogue;
+    const items = parsed.items
+      .filter(item => typeof item?.id === 'string' && typeof item?.title === 'string')
+      .map(decorateItem);
+    const daily = items.find(item => item.id === parsed.daily?.id) ?? items[0];
+    return { daily, items };
   } catch {
-    return [];
+    return emptyBreakfastCatalogue;
   }
+}
+
+let catalogueCacheWrite = Promise.resolve();
+
+function saveCatalogueCache(cache: RawCatalogueCache, signal: AbortSignal): Promise<void> {
+  catalogueCacheWrite = catalogueCacheWrite.then(async () => {
+    try {
+      const fs = await import('expo-file-system/legacy');
+      if (!fs.documentDirectory || signal.aborted) return;
+      await fs.writeAsStringAsync(fs.documentDirectory + CACHE_FILE, JSON.stringify(cache));
+    } catch {
+      // Le catalogue reste disponible même si le cache n’est pas accessible.
+    }
+  });
+  return catalogueCacheWrite;
+}
+
+async function withDownloads(catalogue: Catalogue): Promise<Catalogue> {
+  const items = await Promise.all(catalogue.items.map(async item => ({
+    ...item,
+    localVideoUri: await getDownloadedBreakfastUri(item.id, 'video'),
+  })));
+  return { daily: items.find(item => item.id === catalogue.daily?.id) ?? items[0], items };
 }
 
 export async function loadBreakfastCatalogue(signal: AbortSignal): Promise<Catalogue> {
   const apiUrl = getApiUrl();
-  let catalogue = offlineBreakfastCatalogue;
   if (apiUrl) {
-    const request = async <T>(endpoint: string): Promise<T> => {
-      const response = await fetch(`${apiUrl}/api/breakfasts${endpoint}`, { signal });
-      if (!response.ok) throw new Error('Le catalogue est indisponible.');
-      return response.json();
-    };
     try {
-      const [daily, items] = await Promise.all([request<CatalogueItem>('/today'), request<CatalogueItem[]>('')]);
-      const remoteItems = new Map(items.map(item => [item.id, decorateItem(item)]));
-      const featured = decorateItem(daily);
-      remoteItems.set(featured.id, featured);
-      catalogue = {
-        daily: featured,
-        items: [...remoteItems.values(), ...allBreakfasts.filter(item => !remoteItems.has(item.id))],
-      };
+      const [listRes, todayRes] = await Promise.all([
+        fetch(`${apiUrl}/api/breakfasts`, { signal, cache: 'no-store' }),
+        fetch(`${apiUrl}/api/breakfasts/today`, { signal, cache: 'no-store' }).catch(() => undefined),
+      ]);
+      if (!listRes.ok) throw new Error('Le catalogue est indisponible.');
+      const rawItems = await listRes.json();
+      if (!Array.isArray(rawItems)) throw new Error('Le catalogue reçu est invalide.');
+      const items = rawItems.filter((item): item is CatalogueItem =>
+        typeof item?.id === 'string' && typeof item?.title === 'string');
+      const today = todayRes?.ok ? await todayRes.json().catch(() => undefined) : undefined;
+      const daily = items.find(item => item.id === today?.id) ?? items[0];
+      await saveCatalogueCache({ daily, items }, signal);
+      const catalogue = items.map(decorateItem);
+      return withDownloads({ daily: catalogue.find(item => item.id === daily?.id), items: catalogue });
     } catch {
-      // Les méditations intégrées restent lisibles en cas de réseau indisponible.
+      // En l’absence de réseau, seules les dernières publications synchronisées sont visibles.
     }
   }
-  const savedVideos = await getSavedVideoBreakfasts();
-  const withLocalVideo = async (item: BreakfastItem) => ({
-    ...item,
-    localVideoUri: await getDownloadedBreakfastUri(item.id, 'video'),
-  });
-  const items = await Promise.all(catalogue.items.map(withLocalVideo));
-  const featured = items.find(item => item.id === catalogue.daily.id) ?? catalogue.daily;
-  const knownIds = new Set(items.map(item => item.id));
-  const offlineVideos = savedVideos.filter(item => !knownIds.has(item.id));
-  return { daily: featured, items: [...offlineVideos, ...items] };
+  return withDownloads(await readCatalogueCache());
 }
 
 function filename(id: string, type: DownloadFormat) {
@@ -145,10 +180,6 @@ async function saveBreakfast(item: BreakfastItem, type: DownloadFormat, name: st
     if (response.status !== 200 || contentType !== formats[type].mimeType ||
         !file.exists || file.isDirectory || file.size === 0 || (expectedLength > 0 && file.size !== expectedLength)) {
       throw new Error('Fichier indisponible ou incomplet.');
-    }
-    if (type === 'video' && item.format === 'video') {
-      const { image, localVideoUri, videoUrl, audioUrl, pdfUrl, ...metadata } = item;
-      await fs.writeAsStringAsync(uri + '.json', JSON.stringify(metadata));
     }
     await fs.moveAsync({ from: temporaryUri, to: uri });
     return uri;
