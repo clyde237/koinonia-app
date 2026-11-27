@@ -33,6 +33,13 @@
     "scheme": "koinonia",
     "plugins": [
       [
+        "expo-notifications",
+        {
+          "sounds": ["./assets/breakfast_generique.wav"],
+          "defaultChannel": "breakfast-publications-v1"
+        }
+      ],
+      [
         "expo-media-library",
         {
           "photosPermission": false,

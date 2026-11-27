@@ -37,6 +37,14 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 export const loadAccountProfile = () => request<AccountProfile>('/api/me/profile');
 export const saveAccountProfile = (data: ProfileInput) => request<AccountProfile>('/api/me/profile', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
 export const deleteAccountPhoto = () => request('/api/me/avatar', { method: 'DELETE' });
+export const setBreakfastNotificationPreference = (enabled: boolean) => request<{ enabled: boolean }>(
+  '/api/me/breakfast-notifications/preference',
+  { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }) },
+);
+export const syncBreakfastPushDevice = (token: string, method: 'PUT' | 'DELETE') => request(
+  '/api/me/breakfast-notifications/device',
+  { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) },
+);
 export async function uploadAccountPhoto(uri: string) {
   const body = new FormData();
   const ext = uri.split('?')[0].split('.').pop()?.toLowerCase();

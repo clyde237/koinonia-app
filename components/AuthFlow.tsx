@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { signOutWithBreakfastPushCleanup } from '../lib/breakfast-push';
 import { useEffect, useRef, useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import { ArrowLeft, Check, ChevronDown, Eye, EyeOff, Camera, UserRound, Moon, Sun } from 'lucide-react-native';
@@ -9,7 +10,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HomeScreen } from './HomeScreen';
 import { authClient, accountError, getAccessToken } from '../lib/auth-client';
-import { loadAccountProfile, saveAccountProfile, uploadAccountPhoto, deleteAccountPhoto, photoURL } from '../lib/account-api';
+import { loadAccountProfile, saveAccountProfile, uploadAccountPhoto, deleteAccountPhoto, photoURL, setBreakfastNotificationPreference } from '../lib/account-api';
 import { Country, COUNTRIES, DEFAULT_COUNTRY, findCountryByName, findCountryByDialCode } from '../data/countries';
 import { CountryPickerModal } from './CountryPickerModal';
 import { PhoneInput } from './PhoneInput';
@@ -142,8 +143,10 @@ export function AuthFlow({ colors }: Props) {
     finally { submitting.current = false; setBusy(false); }
   };
   const signOut = () => run(async () => {
-    const result = await authClient.signOut();
-    if (result.error) throw new Error(accountError(result.error));
+    await signOutWithBreakfastPushCleanup(async () => {
+      const result = await authClient.signOut();
+      if (result.error) throw new Error(accountError(result.error));
+    });
     setScreen('login'); setPassword(''); setCurrentPassword(''); setNotice('Vous êtes déconnecté.');
   });
 
@@ -443,6 +446,10 @@ export function AuthFlow({ colors }: Props) {
         period={period}
         requestedGroups={selectedGroups}
         breakfastNotifications={breakfastNotifications}
+        onBreakfastNotificationsChange={enabled => run(async () => {
+          const preference = await setBreakfastNotificationPreference(enabled);
+          setBreakfastNotifications(preference.enabled);
+        })}
         communityNotifications={communityNotifications}
       />
     );

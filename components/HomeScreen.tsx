@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 // Cet écran utilise StyleSheet : conserver les callbacks natifs de Pressable.
 // NativeWind 4 les intercepte et perd leurs styles (flex, arrondis, dimensions).
+import { useBreakfastPush } from '../lib/breakfast-push';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, AppState, BackHandler, Image, Modal, Platform, Pressable,
@@ -61,6 +62,7 @@ type Props = {
   profilePhoto: string | null;
   requestedGroups: string[];
   breakfastNotifications: boolean;
+  onBreakfastNotificationsChange: (enabled: boolean) => void;
   communityNotifications: boolean;
   photoHeaders: Record<string, string>;
   emailVerified: boolean;
@@ -161,6 +163,8 @@ export function HomeScreen(props: Props) {
         }
       });
   }, []);
+
+  useBreakfastPush(props.breakfastNotifications, syncBreakfasts);
 
   useEffect(() => {
     syncBreakfasts();
@@ -553,6 +557,7 @@ export function HomeScreen(props: Props) {
             photoHeaders={props.photoHeaders}
             emailVerified={props.emailVerified}
             breakfastNotifications={props.breakfastNotifications}
+            onBreakfastNotificationsChange={props.onBreakfastNotificationsChange}
             communityNotifications={props.communityNotifications}
             busy={props.busy}
             accountError={props.accountError}
