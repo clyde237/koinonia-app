@@ -33,6 +33,21 @@
     "scheme": "koinonia",
     "plugins": [
       [
+        "expo-notifications",
+        {
+          "sounds": ["./assets/breakfast_generique.wav"],
+          "defaultChannel": "breakfast-publications-v1"
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": false,
+          "savePhotosPermission": "Autoriser Koinonia à ajouter les vidéos téléchargées à votre galerie.",
+          "granularPermissions": []
+        }
+      ],
+      [
         "expo-video",
         {
           "supportsBackgroundPlayback": true,

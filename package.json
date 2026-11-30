@@ -19,7 +19,9 @@
     "expo-image-picker": "~58.0.10",
     "expo-linear-gradient": "~58.0.4",
     "expo-linking": "~58.0.17",
+    "expo-media-library": "~58.0.14",
     "expo-network": "~58.0.5",
+    "expo-notifications": "~58.1.9",
     "expo-secure-store": "~58.0.3",
     "expo-status-bar": "~58.0.5",
     "expo-video": "~58.0.14",
@@ -52,7 +54,10 @@
     "test:daily-verse": "node --test --test-isolation=none tests/daily-verse.test.cjs",
     "test:breakfasts": "node --test --test-isolation=none tests/breakfasts.test.cjs",
     "test:theme": "node --test --test-isolation=none tests/theme.test.cjs",
-    "test": "npm run test:bible && npm run test:daily-verse && npm run test:breakfasts && npm run test:theme"
+    "test:communities": "node --test --test-isolation=none tests/communities.test.cjs",
+    "test:events": "node --test --test-isolation=none tests/events.test.cjs",
+    "test": "npm run test:bible && npm run test:daily-verse && npm run test:breakfasts && npm run test:communities && npm run test:events && npm run test:theme && npm run test:auth",
+    "test:auth": "node --test --test-isolation=none tests/auth-errors.test.cjs"
   },
   "private": true
 }

@@ -105,3 +105,17 @@ koinonia-app/
 ## 📄 Licence
 
 Ce projet est sous licence MIT.
+
+## Annonce des nouveaux Breakfasts
+
+Le son de notification intégré est une version WAV du fichier `Générique.mp3`.
+Un Breakfast est annoncé lorsque son statut devient « Publié », que ce soit
+sur action de l’administration ou à l’heure programmée (Africa/Douala).
+Le réglage Breakfast dans l’app et les permissions de l’appareil contrôlent
+la réception et le son.
+
+Pour activer l’envoi sur un appareil :
+
+1. Exécuter `npm run db:migrate` dans `koinonia-api`, puis relancer l’API. Le serveur doit tourner pour publier à l’échéance et traiter la file d’envoi.
+2. Lier l’app à son projet EAS. L’app lit l’identifiant EAS lié ou la variable `EXPO_PUBLIC_EAS_PROJECT_ID`. Configurer FCM v1 pour Android et APNs pour iOS en suivant la [configuration Expo](https://docs.expo.dev/push-notifications/push-notifications-setup/). Si l’envoi Expo est sécurisé, configurer `EXPO_PUSH_ACCESS_TOKEN` dans l’API.
+3. Installer un build natif de Koinonia sur un téléphone, se connecter et autoriser les notifications. Un nouveau build est nécessaire pour intégrer le son. Expo Go ne permet pas de valider cette notification distante personnalisée.

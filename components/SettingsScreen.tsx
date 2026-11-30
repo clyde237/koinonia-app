@@ -62,6 +62,7 @@ export type SettingsScreenProps = {
   photoHeaders?: Record<string, string>;
   emailVerified: boolean;
   breakfastNotifications: boolean;
+  onBreakfastNotificationsChange: (enabled: boolean) => void;
   communityNotifications: boolean;
   busy: boolean;
   accountError: string;
@@ -89,7 +90,8 @@ export function SettingsScreen({
   profilePhoto,
   photoHeaders,
   emailVerified,
-  breakfastNotifications: initialBreakfastNotifs,
+  breakfastNotifications: breakfastNotifs,
+  onBreakfastNotificationsChange,
   communityNotifications: initialCommunityNotifs,
   busy,
   accountError,
@@ -112,7 +114,6 @@ export function SettingsScreen({
   const gutter = compact ? 16 : 20;
 
   // Notification toggles
-  const [breakfastNotifs, setBreakfastNotifs] = useState(initialBreakfastNotifs);
   const [communityNotifs, setCommunityNotifs] = useState(initialCommunityNotifs);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [offlineSync, setOfflineSync] = useState(true);
@@ -312,13 +313,14 @@ export function SettingsScreen({
               <View style={s.rowContent}>
                 <Text style={s.rowTitle}>Breakfast quotidien</Text>
                 <Text style={s.rowSubtitle}>
-                  Rappel spirituel chaque matin pour la nouvelle méditation
+                  Annonce sonore dès qu’un nouveau Breakfast est disponible
                 </Text>
               </View>
               <Switch
                 accessibilityLabel="Notifications du Breakfast quotidien"
                 value={breakfastNotifs}
-                onValueChange={setBreakfastNotifs}
+                disabled={busy}
+                onValueChange={onBreakfastNotificationsChange}
                 trackColor={{ false: '#DFE5E4', true: c.mint }}
                 thumbColor={breakfastNotifs ? c.action : '#FFFFFF'}
               />

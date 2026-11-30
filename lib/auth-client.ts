@@ -2,6 +2,7 @@ import { createAuthClient } from 'better-auth/react';
 import { emailOTPClient, jwtClient } from 'better-auth/client/plugins';
 import { expoClient } from '@better-auth/expo/client';
 import * as SecureStore from 'expo-secure-store';
+import { accessTokenFromResult } from './auth-errors';
 
 export const NEON_AUTH_URL = (process.env.EXPO_PUBLIC_NEON_AUTH_URL ?? (__DEV__ ? 'https://ep-fragrant-band-zan6tdb8.neonauth.c-2.eu-west-2.aws.neon.tech/neondb/auth' : '')).replace(/\/$/, '');
 if (!NEON_AUTH_URL) throw new Error('EXPO_PUBLIC_NEON_AUTH_URL doit être configurée pour cette version.');
@@ -10,7 +11,7 @@ const authOrigin = process.env.EXPO_PUBLIC_AUTH_ORIGIN ?? (__DEV__ ? 'http://loc
 
 export const authClient = createAuthClient({
   baseURL: NEON_AUTH_URL, basePath: new URL(NEON_AUTH_URL).pathname,
-  fetchOptions: { timeout: 15000, headers: authOrigin ? { Origin: authOrigin } : {} },
+  fetchOptions: { timeout: 30000, headers: authOrigin ? { Origin: authOrigin } : {} },
   plugins: [
     expoClient({ scheme: 'koinonia', storagePrefix: `koinonia-${new URL(NEON_AUTH_URL).hostname.split('.')[0]}`, cookiePrefix: 'neon-auth', storage: SecureStore, disableCache: true }),
     jwtClient(), emailOTPClient(),
@@ -18,9 +19,7 @@ export const authClient = createAuthClient({
 });
 
 export async function getAccessToken() {
-  const { data, error } = await authClient.token();
-  if (error || !data?.token) throw new Error('Votre session a expiré. Reconnectez-vous.');
-  return data.token;
+  return accessTokenFromResult(await authClient.token());
 }
 
 export function accountError(error: { code?: string; message?: string } | null | undefined) {
