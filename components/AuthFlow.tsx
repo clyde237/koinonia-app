@@ -14,6 +14,7 @@ import { loadAccountProfile, saveAccountProfile, uploadAccountPhoto, deleteAccou
 import { loadCommunities, type CommunityItem } from '../lib/communities-api';
 import { Country, COUNTRIES, DEFAULT_COUNTRY, findCountryByName, findCountryByDialCode } from '../data/countries';
 import { CountryPickerModal } from './CountryPickerModal';
+import { BetaBadge } from './BetaBadge';
 import { PhoneInput } from './PhoneInput';
 import { FiligraneWatermark } from './FiligraneWatermark';
 import { controls } from '../lib/theme';
@@ -503,6 +504,7 @@ export function AuthFlow({ colors }: Props) {
                     resizeMode="contain"
                     accessibilityLabel="Koinonia"
                   />
+                  <BetaBadge />
                 </View>
                 <Pressable
                   accessibilityRole="button"
@@ -721,8 +723,8 @@ const styles = StyleSheet.create({
   auth: { flex: 1, width: '100%', maxWidth: 480, alignSelf: 'center', justifyContent: 'center' },
   topLogoRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 },
   themeToggleBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24 },
-  logoBacking: { alignSelf: 'flex-start', backgroundColor: '#F7F5F0', borderRadius: 12, padding: 8, marginBottom: 8 },
-  logo: { width: 225, height: 44 }, back: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', marginLeft: -12, marginBottom: 8 },
+  logoBacking: { flexShrink: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#F7F5F0', borderRadius: 12, padding: 8, marginBottom: 8 },
+  logo: { width: 225, height: 44, flexShrink: 1 }, back: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', marginLeft: -12, marginBottom: 8 },
   title: { fontFamily: 'Montserrat_700Bold', fontSize: 27, lineHeight: 35, marginBottom: 10 },
   intro: { fontFamily: 'Poppins_400Regular', fontSize: 15, lineHeight: 23, marginBottom: 20 },
   field: { marginTop: 14 }, fieldRow: { flexDirection: 'row', gap: 12 }, fieldColumn: { flex: 1 }, label: { fontFamily: 'Montserrat_600SemiBold', fontSize: 14, marginBottom: 8 },

@@ -14,6 +14,7 @@ import {
 import { ArrowLeft, Bell, Moon, Search, Sun } from 'lucide-react-native';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
+import { BetaBadge } from './BetaBadge';
 
 export interface AppHeaderProps {
   variant?: 'title' | 'logo';
@@ -111,6 +112,7 @@ export const AppHeader = memo(function AppHeader({
         accessibilityLabel="Koinonia"
         style={s.logo}
       />
+      <BetaBadge />
     </View>
   ) : (
     <View style={stacked ? s.stackedIdentity : s.identity}>
@@ -179,8 +181,8 @@ function createHeaderStyles(c: ThemeColors, isDark: boolean) {
   return StyleSheet.create({
     header: { paddingVertical: 10, rowGap: 8 },
     row: { flexDirection: 'row', alignItems: 'center', columnGap: identityGap },
-    logoContainer: { flex: 1, minWidth: 0, justifyContent: 'center' },
-    logo: { width: '100%', maxWidth: 172, height: 38 },
+    logoContainer: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 7 },
+    logo: { flex: 1, maxWidth: 172, height: 38 },
     identity: { flex: 1, minWidth: 0, gap: 3 },
     stackedIdentity: { gap: 3 },
     pageTitle: { fontFamily: fonts.bold, fontSize: 22, color: c.text, includeFontPadding: false },

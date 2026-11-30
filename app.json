@@ -13,6 +13,7 @@
       }
     },
     "android": {
+      "package": "com.clyde237.koinonia",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -54,6 +55,12 @@
           "supportsPictureInPicture": true
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "4bb590a5-8b0f-414d-a569-0d6e43a1de38"
+      }
+    },
+    "owner": "clyde237"
   }
 }
