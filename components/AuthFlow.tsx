@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { signOutWithBreakfastPushCleanup } from '../lib/breakfast-push';
 import { useEffect, useRef, useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import { ArrowLeft, Check, ChevronDown, Eye, EyeOff, Camera, UserRound, Moon, Sun } from 'lucide-react-native';
@@ -9,7 +10,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HomeScreen } from './HomeScreen';
 import { authClient, accountError, getAccessToken } from '../lib/auth-client';
-import { loadAccountProfile, saveAccountProfile, uploadAccountPhoto, deleteAccountPhoto, photoURL } from '../lib/account-api';
+import { loadAccountProfile, saveAccountProfile, uploadAccountPhoto, deleteAccountPhoto, photoURL, setBreakfastNotificationPreference } from '../lib/account-api';
+import { loadCommunities, type CommunityItem } from '../lib/communities-api';
 import { Country, COUNTRIES, DEFAULT_COUNTRY, findCountryByName, findCountryByDialCode } from '../data/countries';
 import { CountryPickerModal } from './CountryPickerModal';
 import { PhoneInput } from './PhoneInput';
@@ -27,10 +29,6 @@ type Props = { colors: Colors };
 
 const periods = ['Aujourd’hui', '7 derniers jours', '14 derniers jours', '30 derniers jours'];
 const topics = ['Prière', 'Foi', 'Vie chrétienne', 'Famille', 'Croissance spirituelle'];
-const groups = [
-  { id: 'matin', name: 'Veilleurs du matin', description: 'Prière et méditation au quotidien' },
-  { id: 'partage', name: 'Prière et partage', description: 'Un espace pour prier ensemble' },
-];
 
 export function AuthFlow({ colors }: Props) {
   const { isDark, toggleTheme } = useTheme();
@@ -52,6 +50,8 @@ export function AuthFlow({ colors }: Props) {
   const [noChurch, setNoChurch] = useState(false);
   const [interests, setInterests] = useState<string[]>([]);
   const [period, setPeriod] = useState(periods[0]);
+  const [availableGroups, setAvailableGroups] = useState<CommunityItem[]>([]);
+  const [groupsLoading, setGroupsLoading] = useState(false);
   const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
   const [breakfastNotifications, setBreakfastNotifications] = useState(true);
   const [communityNotifications, setCommunityNotifications] = useState(true);
@@ -71,6 +71,21 @@ export function AuthFlow({ colors }: Props) {
   const savedPhoto = useRef<string | null>(null);
   const activeUser = useRef<string | null>(null);
   const submitting = useRef(false);
+
+  useEffect(() => {
+    if (screen !== 'onboarding') return;
+    const controller = new AbortController();
+    setGroupsLoading(true);
+    void loadCommunities(controller.signal)
+      .then(list => {
+        if (!controller.signal.aborted) setAvailableGroups(list);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setGroupsLoading(false);
+      });
+    return () => controller.abort();
+  }, [screen]);
 
   useEffect(() => {
     if (sessionPending) return;
@@ -142,8 +157,10 @@ export function AuthFlow({ colors }: Props) {
     finally { submitting.current = false; setBusy(false); }
   };
   const signOut = () => run(async () => {
-    const result = await authClient.signOut();
-    if (result.error) throw new Error(accountError(result.error));
+    await signOutWithBreakfastPushCleanup(async () => {
+      const result = await authClient.signOut();
+      if (result.error) throw new Error(accountError(result.error));
+    });
     setScreen('login'); setPassword(''); setCurrentPassword(''); setNotice('Vous êtes déconnecté.');
   });
 
@@ -380,7 +397,21 @@ export function AuthFlow({ colors }: Props) {
         await deleteAccountPhoto(); savedPhoto.current = null;
       }
     }
-    const profile = await saveAccountProfile({ phone, country, city, church, noChurch, interests, period, requestedGroups: selectedGroups, breakfastNotifications, communityNotifications, onboardingStep: step + 1 });
+    const profile = await saveAccountProfile({
+      displayName: name.trim(),
+      email: email.trim().toLowerCase(),
+      phone,
+      country,
+      city,
+      church,
+      noChurch,
+      interests,
+      period,
+      requestedGroups: selectedGroups,
+      breakfastNotifications,
+      communityNotifications,
+      onboardingStep: step + 1,
+    });
     if (step < 4) setStep(step + 1);
     else { setProfileCompleted(profile.onboardingCompleted); go('home'); }
   });
@@ -443,6 +474,10 @@ export function AuthFlow({ colors }: Props) {
         period={period}
         requestedGroups={selectedGroups}
         breakfastNotifications={breakfastNotifications}
+        onBreakfastNotificationsChange={enabled => run(async () => {
+          const preference = await setBreakfastNotificationPreference(enabled);
+          setBreakfastNotifications(preference.enabled);
+        })}
         communityNotifications={communityNotifications}
       />
     );
@@ -639,9 +674,14 @@ export function AuthFlow({ colors }: Props) {
               {step === 3 && (
                 <>
                   <Text style={[styles.title, heading]}>Découvrez les communautés</Text>
-                  <Text style={[styles.intro, body]}>Rejoignez une communauté : les demandes sont soumises à validation.</Text>
-                  <Text style={[styles.hint, body]}>Exemples de communautés pour cette démonstration.</Text>
-                  {groups.map(group => choice(group.name, selectedGroups.includes(group.id), () => toggle(group.id, selectedGroups, setSelectedGroups), group.description))}
+                  <Text style={[styles.intro, body]}>Demandez à rejoindre une communauté : chaque adhésion est validée par un responsable.</Text>
+                  {groupsLoading ? (
+                    <ActivityIndicator color={colors.action} style={{ marginVertical: 16 }} />
+                  ) : availableGroups.length ? (
+                    availableGroups.map(group => choice(group.name, selectedGroups.includes(group.id), () => toggle(group.id, selectedGroups, setSelectedGroups), group.description))
+                  ) : (
+                    <Text style={[styles.hint, body]}>Aucune communauté n’est encore ouverte pour le moment. Vous pourrez en rejoindre depuis l’onglet Groupes.</Text>
+                  )}
                 </>
               )}
               {step === 4 && (

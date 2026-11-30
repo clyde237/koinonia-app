@@ -1,268 +1,124 @@
-import React from 'react';
-import {
-  Modal,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { Film, Headphones, X } from 'lucide-react-native';
+/** @jsxImportSource react */
+import { useState } from 'react';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Check, Download, FileText, Film, Headphones, X } from 'lucide-react-native';
 import { useTheme } from '../lib/ThemeContext';
-import { fonts } from '../lib/theme';
+import { controls, fonts } from '../lib/theme';
+import type { DownloadFormat } from '../lib/breakfast-api';
+import { saveBreakfastToDevice } from '../lib/breakfast-device-downloads';
 import type { BreakfastItem } from '../data/breakfasts';
 
-type Props = {
-  visible: boolean;
-  onClose: () => void;
-  breakfast: BreakfastItem | null;
-  onSelectOption: (format: 'video' | 'audio') => void;
-  isDownloading?: boolean;
+export type DownloadRequest = {
+  item: BreakfastItem;
+  mode: 'watch' | 'read' | 'all';
 };
 
-export function DownloadModal({
-  visible,
-  onClose,
-  breakfast,
-  onSelectOption,
-  isDownloading = false,
-}: Props) {
-  const { colors: c, isDark } = useTheme();
+const options = [
+  { format: 'video', label: 'Vidéo', extension: 'MP4', field: 'videoUrl', icon: Film },
+  { format: 'audio', label: 'Audio', extension: 'MP3', field: 'audioUrl', icon: Headphones },
+  { format: 'pdf', label: 'Document', extension: 'PDF', field: 'pdfUrl', icon: FileText },
+] as const;
 
-  if (!visible || !breakfast) return null;
+export function DownloadModal({ request: { item, mode }, onClose }: {
+  request: DownloadRequest;
+  onClose: () => void;
+}) {
+  const { colors: c, isDark } = useTheme();
+  const insets = useSafeAreaInsets();
+  const [busy, setBusy] = useState<DownloadFormat>();
+  const [saved, setSaved] = useState<DownloadFormat[]>([]);
+  const [error, setError] = useState('');
+  const shownOptions = options.filter(({ format }) => {
+    if (item.format === 'video') return format === 'video' || (format === 'audio' && !!item.audioUrl);
+    return mode === 'all' || (mode === 'read' ? format === 'pdf' : format !== 'pdf');
+  });
+
+  const select = async (format: DownloadFormat) => {
+    setBusy(format);
+    setError('');
+    try {
+      if (await saveBreakfastToDevice(item, format)) {
+        setSaved(formats => [...formats, format]);
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Le téléchargement a échoué.');
+    } finally {
+      setBusy(undefined);
+    }
+  };
+
+  const close = () => { if (!busy) onClose(); };
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
-      <Pressable style={s.backdrop} onPress={onClose}>
-        <Pressable
-          style={[
-            s.card,
-            {
-              backgroundColor: isDark ? '#111D30' : '#FFFFFF',
-              borderColor: isDark ? 'rgba(78,234,216,0.2)' : 'rgba(0,169,157,0.15)',
-            },
-          ]}
-          onPress={e => e.stopPropagation()}
-        >
-          {/* En-tête */}
+    <Modal visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
+      <View style={s.root}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Fermer le téléchargement" onPress={close} disabled={!!busy} style={s.scrim} />
+        <View accessibilityViewIsModal style={[s.sheet, { backgroundColor: isDark ? c.surfaceRaised : c.canvas, paddingBottom: Math.max(insets.bottom, 16) }]}>
+          <View style={[s.handle, { backgroundColor: c.divider }]} />
           <View style={s.header}>
-            <View style={s.headerTextCol}>
-              <Text style={[s.title, { color: c.text }]}>Télécharger ce Breakfast</Text>
-              <Text style={[s.subtitle, { color: c.muted }]} numberOfLines={1}>
-                {breakfast.title}
-              </Text>
+            <View style={s.grow}>
+              <Text accessibilityRole="header" style={[s.title, { color: c.text }]}>Télécharger le Breakfast</Text>
+              <Text style={[s.subtitle, { color: c.muted }]}>{item.title}</Text>
             </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Fermer la boîte de dialogue"
-              onPress={onClose}
-              style={({ pressed }) => [
-                s.closeBtn,
-                { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)' },
-                pressed && s.pressed,
-              ]}
-            >
-              <X size={18} color={c.text} />
+            <Pressable accessibilityRole="button" accessibilityLabel="Fermer" disabled={!!busy} onPress={close} style={[s.close, { backgroundColor: c.surface, borderColor: c.divider }]}>
+              <X size={22} color={c.text} strokeWidth={1.8} />
             </Pressable>
           </View>
-
-          <Text style={[s.instruction, { color: c.muted }]}>
-            Choisissez le format de votre choix pour l’écoute ou le visionnage hors-connexion :
-          </Text>
-
-          {/* Option Vidéo */}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Télécharger la vidéo MP4"
-            disabled={isDownloading}
-            onPress={() => {
-              onSelectOption('video');
-              onClose();
-            }}
-            style={({ pressed }) => [
-              s.optionRow,
-              {
-                backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F4FBF9',
-                borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,169,157,0.12)',
-              },
-              pressed && s.pressed,
-            ]}
-          >
-            <View style={[s.optionIconWrap, { backgroundColor: isDark ? '#18383B' : '#E0F7F4' }]}>
-              <Film size={22} color={isDark ? '#4EEAD8' : '#00A99D'} strokeWidth={2} />
-            </View>
-            <View style={s.optionInfo}>
-              <View style={s.optionTitleRow}>
-                <Text style={[s.optionTitle, { color: c.text }]}>Vidéo complète</Text>
-                <View style={[s.badge, { backgroundColor: isDark ? '#1C3146' : '#EAF4FE' }]}>
-                  <Text style={[s.badgeText, { color: isDark ? '#4EEAD8' : '#007A70' }]}>MP4 · 48 Mo</Text>
-                </View>
-              </View>
-              <Text style={[s.optionDesc, { color: c.muted }]}>
-                Idéal pour regarder l’enseignement avec le texte et les points clés.
-              </Text>
-            </View>
-          </Pressable>
-
-          {/* Option Audio */}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Télécharger l’audio MP3"
-            disabled={isDownloading}
-            onPress={() => {
-              onSelectOption('audio');
-              onClose();
-            }}
-            style={({ pressed }) => [
-              s.optionRow,
-              {
-                marginTop: 12,
-                backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F4FBF9',
-                borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,169,157,0.12)',
-              },
-              pressed && s.pressed,
-            ]}
-          >
-            <View style={[s.optionIconWrap, { backgroundColor: isDark ? '#172C42' : '#E6F4FE' }]}>
-              <Headphones size={22} color={isDark ? '#5EE2FF' : '#0284C7'} strokeWidth={2} />
-            </View>
-            <View style={s.optionInfo}>
-              <View style={s.optionTitleRow}>
-                <Text style={[s.optionTitle, { color: c.text }]}>Audio seul</Text>
-                <View style={[s.badge, { backgroundColor: isDark ? '#1C3146' : '#EAF4FE' }]}>
-                  <Text style={[s.badgeText, { color: isDark ? '#5EE2FF' : '#0284C7' }]}>MP3 · 12 Mo</Text>
-                </View>
-              </View>
-              <Text style={[s.optionDesc, { color: c.muted }]}>
-                Format compact et léger pour écouter en arrière-plan ou en marchant.
-              </Text>
-            </View>
-          </Pressable>
-
-          {/* Bouton Annuler */}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Annuler"
-            onPress={onClose}
-            style={({ pressed }) => [s.cancelBtn, pressed && s.pressed]}
-          >
-            <Text style={[s.cancelText, { color: c.muted }]}>Annuler</Text>
-          </Pressable>
-        </Pressable>
-      </Pressable>
+          <ScrollView contentContainerStyle={s.body}>
+            <Text style={[s.subtitle, { color: c.muted }]}>
+              Choisissez un emplacement au premier enregistrement. Vos fichiers seront dans Koinonia et les vidéos aussi dans la galerie.
+            </Text>
+            {shownOptions.map(({ format, label, extension, field, icon: Icon }) => {
+              const downloaded = saved.includes(format);
+              const available = !!item[field] || (format === 'video' && !!item.localVideoUri) || downloaded;
+              const downloading = busy === format;
+              const disabled = !!busy || !available || downloaded;
+              return (
+                <Pressable
+                  key={format}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled, busy: downloading }}
+                  disabled={disabled}
+                  onPress={() => { void select(format); }}
+                  style={({ pressed }) => [s.option, { backgroundColor: c.surface, borderColor: c.divider }, pressed && s.pressed]}
+                >
+                  <View style={[s.optionIcon, { backgroundColor: c.mint }]}>
+                    <Icon size={22} color={c.action} strokeWidth={1.8} />
+                  </View>
+                  <View style={s.grow}>
+                    <Text style={[s.optionTitle, { color: c.text }]}>{label} · {extension}</Text>
+                    <Text accessibilityLiveRegion="polite" style={[s.subtitle, { color: c.muted }]}>
+                      {downloaded ? (format === 'video' ? 'Enregistré dans Koinonia et dans la galerie' : 'Enregistré dans Koinonia')
+                        : downloading ? 'Enregistrement en cours…' : available ? 'Télécharger le fichier' : 'Indisponible'}
+                    </Text>
+                  </View>
+                  {downloading ? <ActivityIndicator color={c.action} /> : downloaded ? <Check size={21} color={c.action} /> : available ? <Download size={21} color={c.action} /> : null}
+                </Pressable>
+              );
+            })}
+            {!!error && <Text accessibilityRole="alert" style={[s.error, { color: c.text }]}>{error}</Text>}
+          </ScrollView>
+        </View>
+      </View>
     </Modal>
   );
 }
 
 const s = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(5,12,22,0.68)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  card: {
-    width: '100%',
-    maxWidth: 420,
-    borderRadius: 24,
-    borderWidth: 1,
-    padding: 22,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.35,
-    shadowRadius: 20,
-    elevation: 8,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  headerTextCol: {
-    flex: 1,
-    marginRight: 10,
-  },
-  title: {
-    fontFamily: fonts.heading,
-    fontSize: 18,
-  },
-  subtitle: {
-    fontFamily: fonts.body,
-    fontSize: 13,
-    marginTop: 2,
-  },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  instruction: {
-    fontFamily: fonts.body,
-    fontSize: 13,
-    lineHeight: 18,
-    marginBottom: 16,
-  },
-  optionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 1,
-  },
-  optionIconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 14,
-  },
-  optionInfo: {
-    flex: 1,
-  },
-  optionTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 4,
-  },
-  optionTitle: {
-    fontFamily: fonts.heading,
-    fontSize: 15,
-  },
-  badge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
-  badgeText: {
-    fontFamily: fonts.medium,
-    fontSize: 11,
-  },
-  optionDesc: {
-    fontFamily: fonts.body,
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  cancelBtn: {
-    marginTop: 18,
-    paddingVertical: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cancelText: {
-    fontFamily: fonts.medium,
-    fontSize: 14,
-  },
-  pressed: {
-    opacity: 0.75,
-  },
+  root: { flex: 1, justifyContent: 'flex-end' },
+  scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(5,9,16,0.65)' },
+  sheet: { width: '100%', maxWidth: 600, maxHeight: '90%', alignSelf: 'center', borderTopLeftRadius: 32, borderTopRightRadius: 32, overflow: 'hidden' },
+  handle: { width: 36, height: 4, borderRadius: 4, alignSelf: 'center', marginTop: 12 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 24, paddingRight: 16, paddingVertical: 12 },
+  grow: { flex: 1 },
+  title: { fontFamily: fonts.heading, fontSize: 18, lineHeight: 25 },
+  subtitle: { fontFamily: fonts.body, fontSize: 13, lineHeight: 19, marginTop: 2 },
+  close: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  body: { paddingHorizontal: 24, paddingBottom: 12, gap: 10 },
+  option: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, borderRadius: 16, borderWidth: 1 },
+  optionIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
+  optionTitle: { fontFamily: fonts.heading, fontSize: 14, lineHeight: 20 },
+  pressed: { opacity: controls.pressedOpacity },
+  error: { fontFamily: fonts.medium, paddingVertical: 8, fontSize: 13, lineHeight: 19 },
 });

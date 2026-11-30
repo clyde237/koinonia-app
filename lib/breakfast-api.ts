@@ -1,136 +1,238 @@
 import type { BreakfastItem } from '../data/breakfasts';
 
 function getApiUrl(): string {
-  if (process.env.EXPO_PUBLIC_API_URL) {
-    return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
-  }
-  try {
-    const Constants = require('expo-constants');
-    const host = Constants?.expoConfig?.hostUri?.split(':')[0] ?? Constants?.default?.expoConfig?.hostUri?.split(':')[0] ?? 'localhost';
-    return (typeof __DEV__ !== 'undefined' && __DEV__) ? `http://${host}:3000` : '';
-  } catch {
-    return '';
-  }
+  if (process.env.EXPO_PUBLIC_API_URL) return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
+  if (typeof __DEV__ === 'undefined' || !__DEV__) return '';
+  const Constants = require('expo-constants').default;
+  const host = Constants?.expoConfig?.hostUri?.split(':')[0] ?? 'localhost';
+  return `http://${host}:3000`;
 }
 
-const memoryDownloads = new Map<string, boolean>();
+export type Catalogue = { daily?: BreakfastItem; items: BreakfastItem[] };
+type CatalogueItem = Omit<BreakfastItem, 'image' | 'readingImage'>;
+type RawCatalogueCache = { daily?: CatalogueItem; items: CatalogueItem[] };
+export type DownloadFormat = 'video' | 'audio' | 'pdf';
+export const breakfastLoadingLabel = 'Chargement du Breakfast…';
 
-let secureStoreModule: typeof import('expo-secure-store') | null | undefined;
-async function getSecureStore() {
-  if (secureStoreModule === undefined) {
-    try {
-      secureStoreModule = await import('expo-secure-store');
-    } catch {
-      secureStoreModule = null;
-    }
-  }
-  return secureStoreModule;
-}
+const CACHE_FILE = 'koinonia-published-breakfasts-v2.json';
 
-function storageKey(id: string, type: 'video' | 'audio' | 'pdf'): string {
-  return `koinonia_dl_${id}_${type}`.replace(/[^a-zA-Z0-9._-]/g, '_');
-}
+const formats = {
+  video: { extension: 'mp4', mimeType: 'video/mp4', url: 'videoUrl' },
+  audio: { extension: 'mp3', mimeType: 'audio/mpeg', url: 'audioUrl' },
+  pdf: { extension: 'pdf', mimeType: 'application/pdf', url: 'pdfUrl' },
+} as const;
 
-export async function isBreakfastDownloaded(id: string, type: 'video' | 'audio' | 'pdf'): Promise<boolean> {
-  const key = storageKey(id, type);
-  if (memoryDownloads.has(key)) {
-    return memoryDownloads.get(key) === true;
-  }
-  try {
-    const ss = await getSecureStore();
-    if (ss) {
-      const val = await ss.getItemAsync(key);
-      const isDl = val === '1';
-      memoryDownloads.set(key, isDl);
-      return isDl;
-    }
-  } catch {
-    // fallback memory
-  }
-  return false;
-}
-
-export async function markBreakfastDownloaded(id: string, type: 'video' | 'audio' | 'pdf', downloaded = true): Promise<void> {
-  const key = storageKey(id, type);
-  memoryDownloads.set(key, downloaded);
-  try {
-    const ss = await getSecureStore();
-    if (ss) {
-      if (downloaded) {
-        await ss.setItemAsync(key, '1');
-      } else {
-        await ss.deleteItemAsync(key);
-      }
-    }
-  } catch {
-    // non-blocking
-  }
-}
-
-export type DownloadResult = {
-  success: boolean;
-  type: 'video' | 'audio' | 'pdf';
-  filename: string;
-  uri?: string;
-  error?: string;
+export const emptyBreakfastCatalogue: Catalogue = {
+  daily: undefined,
+  items: [],
 };
 
-/**
- * Télécharge un Breakfast au format demandé (audio, vidéo ou pdf)
- * et le rend disponible pour une utilisation hors-ligne.
- */
-export async function downloadBreakfast(
-  item: BreakfastItem,
-  type: 'video' | 'audio' | 'pdf'
-): Promise<DownloadResult> {
-  const ext = type === 'pdf' ? 'pdf' : type === 'audio' ? 'mp3' : 'mp4';
-  const filename = `koinonia-${item.id}-${type}.${ext}`;
+function resolveMediaUrl(value: string | undefined): string | undefined {
+  if (!value) return undefined;
   const apiUrl = getApiUrl();
-  const downloadUrl = apiUrl ? `${apiUrl}/api/breakfasts/${item.id}/download/${type}` : '';
+  if (!apiUrl) return value;
+  const url = new URL(value, apiUrl);
+  // Les médias de cette API suivent la même adresse réseau que le catalogue.
+  return url.pathname.startsWith('/api/breakfasts/') ? apiUrl + url.pathname + url.search : value;
+}
 
+function decorateItem(item: CatalogueItem): BreakfastItem {
+  const thumbnailUrl = resolveMediaUrl(item.thumbnailUrl);
+  const coverUrl = resolveMediaUrl(item.coverUrl);
+  const imageUrl = item.format === 'text' ? coverUrl : thumbnailUrl;
+  const image = imageUrl ? { uri: imageUrl } : undefined;
+  const readingUrl = coverUrl ?? thumbnailUrl;
+  const readingImage = readingUrl ? { uri: readingUrl } : undefined;
+  return {
+    ...item,
+    tags: Array.isArray(item.tags) ? item.tags : [],
+    image,
+    readingImage,
+    thumbnailUrl,
+    coverUrl,
+    videoUrl: resolveMediaUrl(item.videoUrl),
+    audioUrl: resolveMediaUrl(item.audioUrl),
+    pdfUrl: resolveMediaUrl(item.pdfUrl),
+  };
+}
+
+export function compareBreakfastItemsNewestFirst(a: BreakfastItem, b: BreakfastItem): number {
+  const dateDiff = (b.publishedOn ?? '').localeCompare(a.publishedOn ?? '');
+  if (dateDiff !== 0) return dateDiff;
+
+  const timeA = a.publishTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(a.publishTime) ? a.publishTime : '06:00';
+  const timeB = b.publishTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.publishTime) ? b.publishTime : '06:00';
+  if (timeA !== timeB) return timeB.localeCompare(timeA);
+
+  const stampA = Date.parse(a.updatedAt ?? '');
+  const stampB = Date.parse(b.updatedAt ?? '');
+  const safeA = Number.isFinite(stampA) ? stampA : 0;
+  const safeB = Number.isFinite(stampB) ? stampB : 0;
+  return safeB - safeA;
+}
+
+export function getBreakfastArchive(items: BreakfastItem[], featuredId?: string): BreakfastItem[] {
+  return featuredId ? items.filter(item => item.id !== featuredId) : items;
+}
+
+export function hasBreakfastVideo(item: BreakfastItem | undefined): boolean {
+  return !!(item && (item.videoUrl || item.localVideoUri));
+}
+
+export function formatBreakfastShare(item: BreakfastItem): string {
+  const reference = item.scriptureRef?.trim();
+  const header = reference
+    ? `*Mon breakfast🥐 de ce matin⏰ ${reference}*`
+    : '*Mon breakfast🥐 de ce matin⏰*';
+  const body = item.summary?.trim() || item.text?.trim() || item.title?.trim() || '';
+  return body ? `${header}\n\n${body}` : header;
+}
+
+async function readCatalogueCache(): Promise<Catalogue> {
   try {
-    let fileSystem: typeof import('expo-file-system') | null = null;
-    try {
-      fileSystem = await import('expo-file-system');
-    } catch {
-      fileSystem = null;
-    }
-
-    const fsAny = fileSystem as any;
-    if (fsAny && fsAny.documentDirectory && downloadUrl) {
-      const fileUri = `${fsAny.documentDirectory}${filename}`;
-      const res = await fsAny.downloadAsync(downloadUrl, fileUri);
-      if (res && res.status === 200) {
-        await markBreakfastDownloaded(item.id, type, true);
-        return { success: true, type, filename, uri: res.uri };
-      }
-    }
-
-    // Si l'API ou le système natif de fichiers n'est pas encore disponible,
-    // on marque localement pour permettre le mode hors-ligne immédiat
-    await markBreakfastDownloaded(item.id, type, true);
-    return { success: true, type, filename };
-  } catch (err: any) {
-    // En cas d'échec réseau, on assure tout de même l'accès local
-    await markBreakfastDownloaded(item.id, type, true);
-    return { success: true, type, filename };
+    const fs = await import('expo-file-system/legacy');
+    if (!fs.documentDirectory) return emptyBreakfastCatalogue;
+    const raw = await fs.readAsStringAsync(fs.documentDirectory + CACHE_FILE);
+    const parsed = JSON.parse(raw) as RawCatalogueCache;
+    if (!parsed || !Array.isArray(parsed.items)) return emptyBreakfastCatalogue;
+    const items = parsed.items
+      .filter(item => typeof item?.id === 'string' && typeof item?.title === 'string')
+      .map(decorateItem)
+      .sort(compareBreakfastItemsNewestFirst);
+    const cachedDaily = items.find(item => item.id === parsed.daily?.id);
+    const daily = cachedDaily && (!items[0] || compareBreakfastItemsNewestFirst(cachedDaily, items[0]) <= 0)
+      ? cachedDaily
+      : items[0];
+    return { daily, items };
+  } catch {
+    return emptyBreakfastCatalogue;
   }
 }
 
-/**
- * Message d'alerte convivial confirmant le téléchargement réussi.
- */
-export function alertDownloadSuccess(title: string, type: 'video' | 'audio' | 'pdf'): void {
-  const typeLabel =
-    type === 'pdf' ? 'Le document PDF' : type === 'audio' ? 'L’audio MP3' : 'La vidéo MP4';
+let catalogueCacheWrite = Promise.resolve();
+
+function saveCatalogueCache(cache: RawCatalogueCache, signal: AbortSignal): Promise<void> {
+  catalogueCacheWrite = catalogueCacheWrite.then(async () => {
+    try {
+      const fs = await import('expo-file-system/legacy');
+      if (!fs.documentDirectory || signal.aborted) return;
+      await fs.writeAsStringAsync(fs.documentDirectory + CACHE_FILE, JSON.stringify(cache));
+    } catch {
+      // Le catalogue reste disponible même si le cache n’est pas accessible.
+    }
+  });
+  return catalogueCacheWrite;
+}
+
+async function withDownloads(catalogue: Catalogue): Promise<Catalogue> {
+  const items = await Promise.all(catalogue.items.map(async item => ({
+    ...item,
+    localVideoUri: await getDownloadedBreakfastUri(item.id, 'video'),
+  })));
+  return { daily: items.find(item => item.id === catalogue.daily?.id) ?? items[0], items };
+}
+
+// Plafond inférieur au max 32 bits de setTimeout (~24,8 jours) pour supporter les programmations sur 1 mois+.
+const MAX_REFRESH_TIMER_MS = 6 * 60 * 60 * 1000;
+let nextScheduledAtMs: number | undefined;
+
+export function getNextBreakfastRefreshDelayMs(now = Date.now()): number | undefined {
+  if (nextScheduledAtMs === undefined) return undefined;
+  return Math.min(Math.max(nextScheduledAtMs - now + 1000, 1000), MAX_REFRESH_TIMER_MS);
+}
+
+export async function loadBreakfastCatalogue(signal: AbortSignal): Promise<Catalogue> {
+  const apiUrl = getApiUrl();
+  if (apiUrl) {
+    try {
+      const [listRes, todayRes] = await Promise.all([
+        fetch(`${apiUrl}/api/breakfasts`, { signal, cache: 'no-store' }),
+        fetch(`${apiUrl}/api/breakfasts/today`, { signal, cache: 'no-store' }).catch(() => undefined),
+      ]);
+      if (!listRes.ok) throw new Error('Le catalogue est indisponible.');
+      const nextHeader = typeof listRes.headers?.get === 'function'
+        ? listRes.headers.get('x-next-breakfast-at')
+        : null;
+      const parsedNext = nextHeader ? Date.parse(nextHeader) : NaN;
+      nextScheduledAtMs = Number.isFinite(parsedNext) && parsedNext > Date.now()
+        ? parsedNext
+        : undefined;
+      const rawItems = await listRes.json();
+      if (!Array.isArray(rawItems)) throw new Error('Le catalogue reçu est invalide.');
+      const items = rawItems.filter((item): item is CatalogueItem =>
+        typeof item?.id === 'string' && typeof item?.title === 'string');
+      const today = todayRes?.ok ? await todayRes.json().catch(() => undefined) : undefined;
+      const catalogue = items
+        .map(decorateItem)
+        .sort(compareBreakfastItemsNewestFirst);
+      const dailyCandidate = catalogue.find(item => item.id === today?.id);
+      const dailyItem = dailyCandidate && (!catalogue[0] || compareBreakfastItemsNewestFirst(dailyCandidate, catalogue[0]) <= 0)
+        ? dailyCandidate
+        : catalogue[0];
+      const rawDaily = items.find(item => item.id === dailyItem?.id) ?? items[0];
+      await saveCatalogueCache({ daily: rawDaily, items }, signal);
+      return withDownloads({ daily: dailyItem, items: catalogue });
+    } catch {
+      // En l’absence de réseau, seules les dernières publications synchronisées sont visibles.
+    }
+  }
+  return withDownloads(await readCatalogueCache());
+}
+
+function filename(id: string, type: DownloadFormat) {
+  return `koinonia-${encodeURIComponent(id)}-${type}.${formats[type].extension}`;
+}
+
+export async function getDownloadedBreakfastUri(id: string, type: DownloadFormat): Promise<string | undefined> {
   try {
-    const { Alert } = require('react-native');
-    Alert.alert(
-      'Téléchargement réussi',
-      `${typeLabel} de « ${title} » est désormais disponible pour une consultation hors-ligne sur votre appareil.`,
-      [{ text: 'Super' }]
-    );
+    const fs = await import('expo-file-system/legacy');
+    if (!fs.documentDirectory) return undefined;
+    const uri = fs.documentDirectory + filename(id, type);
+    const info = await fs.getInfoAsync(uri);
+    return info.exists && !info.isDirectory && info.size > 0 ? uri : undefined;
   } catch {
-    // Dans l'environnement de test Node
+    return undefined;
+  }
+}
+
+const downloads = new Map<string, Promise<string>>();
+
+export function downloadBreakfast(item: BreakfastItem, type: DownloadFormat): Promise<string> {
+  const key = filename(item.id, type);
+  const existing = downloads.get(key);
+  if (existing) return existing;
+  const task = saveBreakfast(item, type, key).finally(() => downloads.delete(key));
+  downloads.set(key, task);
+  return task;
+}
+
+async function saveBreakfast(item: BreakfastItem, type: DownloadFormat, name: string): Promise<string> {
+  const existingUri = await getDownloadedBreakfastUri(item.id, type);
+  if (existingUri) return existingUri;
+  const apiUrl = getApiUrl();
+  if (!apiUrl || !item[formats[type].url]) throw new Error('Ce format est indisponible pour ce Breakfast.');
+
+  const fs = await import('expo-file-system/legacy');
+  if (!fs.documentDirectory) throw new Error('Le stockage est indisponible sur cet appareil.');
+  const uri = fs.documentDirectory + name;
+  const temporaryUri = uri + '.part';
+  const downloadUrl = `${apiUrl}/api/breakfasts/${encodeURIComponent(item.id)}/download/${type}`;
+
+  try {
+    const response = await fs.downloadAsync(downloadUrl, temporaryUri);
+    const headers = new Headers(response.headers);
+    const contentType = headers.get('content-type')?.split(';')[0].trim();
+    const expectedLength = Number(headers.get('content-length'));
+    const file = await fs.getInfoAsync(temporaryUri);
+    if (response.status !== 200 || contentType !== formats[type].mimeType ||
+        !file.exists || file.isDirectory || file.size === 0 || (expectedLength > 0 && file.size !== expectedLength)) {
+      throw new Error('Fichier indisponible ou incomplet.');
+    }
+    await fs.moveAsync({ from: temporaryUri, to: uri });
+    return uri;
+  } catch {
+    throw new Error('Téléchargement interrompu. Vérifiez votre connexion et réessayez.');
+  } finally {
+    await fs.deleteAsync(temporaryUri, { idempotent: true }).catch(() => {});
   }
 }

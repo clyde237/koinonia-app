@@ -1,0 +1,173 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const Module = require('node:module');
+const { test } = require('node:test');
+const ts = require('typescript');
+
+require.extensions['.ts'] = (loadedModule, file) => {
+  loadedModule._compile(
+    ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    }).outputText,
+    file,
+  );
+};
+require.extensions['.jpg'] = (loadedModule, file) => { loadedModule.exports = file; };
+
+const {
+  fetchCommunityMessages,
+  loadCommunities,
+  requestJoinCommunity,
+  resolveCommunityPalette,
+  sendCommunityMessage,
+} = require('../lib/communities-api.ts');
+
+function mockEnvironment(t) {
+  const originalLoad = Module._load;
+  const previousApi = process.env.EXPO_PUBLIC_API_URL;
+  process.env.EXPO_PUBLIC_API_URL = 'https://example.test';
+  t.after(() => {
+    if (previousApi === undefined) delete process.env.EXPO_PUBLIC_API_URL;
+    else process.env.EXPO_PUBLIC_API_URL = previousApi;
+  });
+
+  const store = new Map();
+  const fsMock = {
+    documentDirectory: 'file:///documents/',
+    async readAsStringAsync(uri) {
+      if (!store.has(uri)) throw new Error('ENOENT');
+      return store.get(uri);
+    },
+    async writeAsStringAsync(uri, content) {
+      store.set(uri, content);
+    },
+  };
+
+  t.mock.method(Module, '_load', function (specifier, ...args) {
+    if (specifier === 'expo-file-system/legacy') return fsMock;
+    if (specifier.endsWith('/auth-client') || specifier === './auth-client') {
+      return { getAccessToken: async () => 'mobile-jwt' };
+    }
+    return originalLoad.call(this, specifier, ...args);
+  });
+
+  return { store };
+}
+
+test('koinonia-app contains zero demo communities and relies strictly on Neon API / synced cache', async t => {
+  mockEnvironment(t);
+
+  // Vérifie qu'aucune donnée de démo codée en dur ne subsiste
+  const homeDataSrc = fs.readFileSync(path.join(__dirname, '../data/home.ts'), 'utf8');
+  const communitiesDataSrc = fs.readFileSync(path.join(__dirname, '../data/communities.ts'), 'utf8');
+  const authFlowSrc = fs.readFileSync(path.join(__dirname, '../components/AuthFlow.tsx'), 'utf8');
+  assert.ok(!homeDataSrc.includes('homeCommunities'));
+  assert.ok(!communitiesDataSrc.includes('initialCommunities'));
+  assert.ok(!authFlowSrc.includes("id: 'matin'"));
+
+  // Base vide -> retourne [] sans aucune communauté fictive
+  t.mock.method(globalThis, 'fetch', async () => Response.json([]));
+  assert.deepEqual(await loadCommunities(), []);
+
+  // Une communauté réelle créée en BDD -> récupérée et mise en cache hors-ligne
+  const liveCommunity = {
+    id: 'intercession',
+    name: 'Intercession Matinale',
+    description: 'Prière à 5h30.',
+    category: 'Prière',
+    color: 'mint',
+    readOnly: false,
+    membersCount: 12,
+    adminName: 'Pasteur Test',
+    myStatus: 'none',
+    myRole: null,
+    notificationsEnabled: true,
+    unreadCount: 0,
+  };
+  t.mock.method(globalThis, 'fetch', async () => Response.json([liveCommunity]));
+  const loaded = await loadCommunities();
+  assert.equal(loaded.length, 1);
+  assert.equal(loaded[0].id, 'intercession');
+
+  // Hors ligne -> retrouve uniquement la donnée réelle synchronisée
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  const offline = await loadCommunities();
+  assert.equal(offline.length, 1);
+  assert.equal(offline[0].name, 'Intercession Matinale');
+});
+
+test('mobile community join requests approval, and chat sends/loads messages via API', async t => {
+  mockEnvironment(t);
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push({ url, method: init?.method ?? 'GET', headers: init?.headers });
+    if (url.endsWith('/join')) return Response.json({ communityId: 'intercession', status: 'pending' }, { status: 201 });
+    if (url.endsWith('/messages') && init?.method === 'POST') {
+      return Response.json({
+        item: {
+          id: 'msg-1',
+          communityId: 'intercession',
+          senderName: 'Élise',
+          senderRole: 'member',
+          avatarInitials: 'É',
+          body: 'Amen !',
+          createdAt: new Date().toISOString(),
+          timeLabel: '11:20',
+          isMe: true,
+        },
+      }, { status: 201 });
+    }
+    if (url.endsWith('/messages')) {
+      return Response.json([]);
+    }
+    return Response.json([]);
+  });
+
+  const joinStatus = await requestJoinCommunity('intercession');
+  assert.equal(joinStatus, 'pending');
+  assert.equal(calls[0].headers['X-Koinonia-Client'], 'mobile');
+
+  const sent = await sendCommunityMessage('intercession', 'Amen !');
+  assert.equal(sent.body, 'Amen !');
+  assert.deepEqual(await fetchCommunityMessages('intercession'), []);
+});
+
+test('community photoUrl resolves against API base URL and palette supports presets and hex colors', async t => {
+  mockEnvironment(t);
+
+  const photoCommunity = {
+    id: 'jeunes',
+    name: 'Jeunes Adultes',
+    description: 'Partage hebdomadaire.',
+    category: 'Jeunesse',
+    color: '#4F46E5',
+    photoUrl: '/api/communities/jeunes/photo?v=3',
+    readOnly: false,
+    membersCount: 8,
+    adminName: 'Pasteur Marc',
+    myStatus: 'member',
+    myRole: 'member',
+    notificationsEnabled: true,
+    unreadCount: 0,
+  };
+
+  t.mock.method(globalThis, 'fetch', async () => Response.json([photoCommunity]));
+  const online = await loadCommunities();
+  assert.equal(online[0].photoUrl, 'https://example.test/api/communities/jeunes/photo?v=3');
+
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  const offline = await loadCommunities();
+  assert.equal(offline[0].photoUrl, 'https://example.test/api/communities/jeunes/photo?v=3');
+
+  const rose = resolveCommunityPalette('rose');
+  assert.equal(rose.accent, '#BE185D');
+
+  const custom = resolveCommunityPalette('#4F46E5');
+  assert.equal(custom.accent, '#4F46E5');
+  assert.equal(custom.lightBg, 'rgba(79, 70, 229, 0.16)');
+  assert.equal(custom.darkBg, 'rgba(79, 70, 229, 0.28)');
+
+  const fallback = resolveCommunityPalette('unknown');
+  assert.equal(fallback.accent, '#1F6E5D');
+});

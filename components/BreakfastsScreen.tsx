@@ -5,13 +5,17 @@ import {
   Alert,
   BackHandler,
   Image,
+  type ImageStyle,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   Share,
   StyleSheet,
+  type StyleProp,
   Text,
   View,
+  type ViewStyle,
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,15 +25,12 @@ import {
   Bell,
   BookOpen,
   Calendar,
-  Check,
   ChevronRight,
   CirclePlay,
   Clock3,
   Download,
   FileText,
   Moon,
-  Play,
-  Pause,
   Share2,
   Sparkles,
   Sun,
@@ -39,18 +40,22 @@ import Svg, { Path } from 'react-native-svg';
 import { AppHeader } from './AppHeader';
 import { SearchBar } from './SearchBar';
 import { FiligraneWatermark } from './FiligraneWatermark';
-import {
-  allBreakfasts,
-  dailyFeaturedBreakfast,
-  BreakfastItem,
-} from '../data/breakfasts';
-import { BreakfastVideoPlayer } from './BreakfastVideoPlayer';
-import { DownloadModal } from './DownloadModal';
-import { downloadBreakfast, alertDownloadSuccess } from '../lib/breakfast-api';
+import type { BreakfastItem } from '../data/breakfasts';
+import { BreakfastVideoPlayer, type BreakfastPlayback } from './BreakfastVideoPlayer';
+import { BreakfastCardActions } from './BreakfastCardActions';
+import type { DownloadRequest } from './DownloadModal';
+import { breakfastLoadingLabel, formatBreakfastShare, getBreakfastArchive, hasBreakfastVideo } from '../lib/breakfast-api';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 
 type Props = {
+  dailyBreakfast?: BreakfastItem;
+  breakfasts: BreakfastItem[];
+  playback: BreakfastPlayback;
+  onDownload: (request: DownloadRequest) => void;
+  loading?: boolean;
+  refreshing?: boolean;
+  onRefresh?: () => void;
   onBack?: () => void;
   onOpenProfile?: () => void;
   onOpenNotifications?: () => void;
@@ -75,9 +80,68 @@ function FlameWatermark() {
   );
 }
 
-const CATEGORIES = ['Tous', 'Paix', 'Foi', 'Repos', 'Grâce', 'Prière', 'Direction'];
+function ReadingCover({ uri, style }: { uri: string; style?: StyleProp<ViewStyle> }) {
+  const [aspectRatio, setAspectRatio] = useState(16 / 10);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setFailed(false);
+    Image.getSize(
+      uri,
+      (w, h) => {
+        if (active && w > 0 && h > 0) {
+          setAspectRatio(Math.min(2.2, Math.max(0.6, w / h)));
+        }
+      },
+      () => { /* Conserve le ratio par défaut si le préchargement des dimensions échoue. */ },
+    );
+    return () => { active = false; };
+  }, [uri]);
+
+  if (failed) return null;
+  return (
+    <View style={[style, { aspectRatio }]}>
+      <Image
+        source={{ uri }}
+        accessibilityLabel="Couverture du Breakfast"
+        resizeMode="cover"
+        style={{ width: '100%', height: '100%' }}
+        onError={() => setFailed(true)}
+        onLoad={(event) => {
+          const native = event?.nativeEvent as { source?: { width?: number; height?: number }; width?: number; height?: number } | undefined;
+          const w = native?.source?.width ?? native?.width ?? 0;
+          const h = native?.source?.height ?? native?.height ?? 0;
+          if (w > 0 && h > 0) {
+            setAspectRatio(Math.min(2.2, Math.max(0.6, w / h)));
+          }
+        }}
+      />
+    </View>
+  );
+}
+
+function HeroCoverBackground({ uri, style }: { uri?: string; style: StyleProp<ImageStyle> }) {
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  if (!uri || failedUri === uri) return null;
+  return (
+    <Image
+      source={{ uri }}
+      resizeMode="cover"
+      style={style}
+      onError={() => setFailedUri(uri)}
+    />
+  );
+}
 
 export function BreakfastsScreen({
+  dailyBreakfast,
+  breakfasts,
+  playback,
+  onDownload,
+  loading = false,
+  refreshing = false,
+  onRefresh,
   onBack,
   onOpenProfile,
   onOpenNotifications,
@@ -89,7 +153,7 @@ export function BreakfastsScreen({
 }: Props) {
   const { isDark, colors: c, toggleTheme } = useTheme();
   const s = useMemo(() => createBreakfastStyles(c, isDark), [c, isDark]);
-  const { width, fontScale } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 370;
   const gutter = compact ? 16 : 20;
@@ -98,29 +162,29 @@ export function BreakfastsScreen({
   const [activeMode, setActiveMode] = useState<'watch' | 'read'>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState('Tous');
-  const [selectedBreakfast, setSelectedBreakfast] = useState<BreakfastItem | null>(() => {
-    if (initialBreakfastId && initialTab === 'read') {
-      return allBreakfasts.find(b => b.id === initialBreakfastId) || null;
-    }
-    return null;
-  });
-  const [playingBreakfast, setPlayingBreakfast] = useState<BreakfastItem>(() => {
-    if (initialBreakfastId) {
-      return allBreakfasts.find(b => b.id === initialBreakfastId) || dailyFeaturedBreakfast;
-    }
-    return dailyFeaturedBreakfast;
-  });
-  const [isVideoPlaying, setIsVideoPlaying] = useState(true);
-  const isPlaying = isVideoPlaying;
-  const setIsPlaying = setIsVideoPlaying;
-  const [downloadModalItem, setDownloadModalItem] = useState<BreakfastItem | null>(null);
-  const [downloadedIds, setDownloadedIds] = useState<Record<string, boolean>>({});
+  const [readingId, setReadingId] = useState(initialTab === 'read' ? initialBreakfastId : undefined);
+  const [watchingId, setWatchingId] = useState(initialTab === 'watch' ? initialBreakfastId : undefined);
+  const playingBreakfast = breakfasts.find(item => item.id === watchingId && hasBreakfastVideo(item))
+    ?? (hasBreakfastVideo(dailyBreakfast) ? dailyBreakfast : breakfasts.find(hasBreakfastVideo))
+    ?? dailyBreakfast;
+  const readingBreakfast = watchingId && playingBreakfast && playingBreakfast.format !== 'video' ? playingBreakfast
+    : dailyBreakfast && dailyBreakfast.format !== 'video' ? dailyBreakfast
+    : breakfasts.find(item => item.format !== 'video') ?? dailyBreakfast;
+  const selectedBreakfast = dailyBreakfast && readingId === dailyBreakfast.id
+    ? dailyBreakfast
+    : breakfasts.find(item => item.id === readingId);
+  const heroBreakfast = activeMode === 'watch' ? playingBreakfast : readingBreakfast;
+  const showPlayer = Boolean(activeMode === 'watch' && heroBreakfast && hasBreakfastVideo(heroBreakfast));
+  const categories = useMemo(() => {
+    const dynamicTags = Array.from(new Set(breakfasts.flatMap(item => item.tags)));
+    return ['Tous', ...dynamicTags];
+  }, [breakfasts]);
 
   const feedRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   useEffect(() => {
     if (onDetailOpenChange) {
-      onDetailOpenChange(selectedBreakfast !== null);
+      onDetailOpenChange(!!selectedBreakfast);
     }
   }, [selectedBreakfast, onDetailOpenChange]);
 
@@ -128,8 +192,7 @@ export function BreakfastsScreen({
   useEffect(() => {
     const handler = BackHandler.addEventListener('hardwareBackPress', () => {
       if (selectedBreakfast) {
-        setSelectedBreakfast(null);
-        setIsPlaying(false);
+        setReadingId(undefined);
         return true;
       }
       if (searchQuery.trim().length > 0) {
@@ -149,7 +212,9 @@ export function BreakfastsScreen({
   // Selon le cadrage MVP : "La recherche couvre tout l’historique, y compris les contenus masqués par la période affichée."
   const filteredBreakfasts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return allBreakfasts.filter(item => {
+    return breakfasts.filter(item => {
+      if (activeMode === 'watch' ? !hasBreakfastVideo(item) : item.format === 'video') return false;
+
       // Filtre tag
       if (selectedTag !== 'Tous' && !item.tags.includes(selectedTag)) {
         return false;
@@ -165,61 +230,34 @@ export function BreakfastsScreen({
       const inSummary = item.summary.toLowerCase().includes(q);
       return inTitle || inScripture || inAuthor || inTags || inText || inSummary;
     });
-  }, [searchQuery, selectedTag]);
+  }, [activeMode, breakfasts, searchQuery, selectedTag]);
 
   // Breakfast du jour à la une (affiché si pas de recherche spécifique ou s'il fait partie des résultats)
-  const showDailyHero = useMemo(() => {
-    if (!searchQuery.trim() && selectedTag === 'Tous') return true;
-    return filteredBreakfasts.some(b => b.id === dailyFeaturedBreakfast.id);
-  }, [searchQuery, selectedTag, filteredBreakfasts]);
+  const showHero = Boolean(heroBreakfast) && (
+    (showPlayer && !!watchingId)
+    || (!searchQuery.trim() && selectedTag === 'Tous')
+    || filteredBreakfasts.some(item => item.id === heroBreakfast?.id)
+  );
+
+  const archiveBreakfasts = getBreakfastArchive(filteredBreakfasts, activeMode === 'watch' ? dailyBreakfast?.id : heroBreakfast?.id);
 
   const handleShare = async (item: BreakfastItem) => {
     try {
       await Share.share({
         title: item.title,
-        message: `« ${item.title} »\n${item.scriptureRef}\n\n${item.summary}\n\nKoinonia · Méditation matinale quotidienne`,
+        message: formatBreakfastShare(item),
       });
     } catch {
       Alert.alert('Partage indisponible', 'Veuillez réessayer dans un instant.');
     }
   };
 
-  const handleDownloadClick = async (item: BreakfastItem, mode: 'watch' | 'read') => {
-    if (mode === 'read') {
-      const key = `${item.id}-pdf`;
-      setDownloadedIds(prev => ({ ...prev, [key]: true }));
-      await downloadBreakfast(item, 'pdf');
-      alertDownloadSuccess(item.title, 'pdf');
-    } else {
-      setDownloadModalItem(item);
-    }
+  const openReading = (item: BreakfastItem) => {
+    setActiveMode('read');
+    setReadingId(item.id);
   };
 
-  const handleSelectDownloadFormat = async (format: 'video' | 'audio') => {
-    if (!downloadModalItem) return;
-    const item = downloadModalItem;
-    setDownloadModalItem(null);
-    const key = `${item.id}-${format}`;
-    setDownloadedIds(prev => ({ ...prev, [key]: true }));
-    await downloadBreakfast(item, format);
-    alertDownloadSuccess(item.title, format);
-  };
-
-  const handleDownload = (item: BreakfastItem, format: 'video' | 'pdf') => {
-    handleDownloadClick(item, format === 'video' ? 'watch' : 'read');
-  };
-
-  const openBreakfastDetail = (item: BreakfastItem, mode?: 'watch' | 'read') => {
-    if (mode) setActiveMode(mode);
-    setSelectedBreakfast(item);
-    setIsPlaying(false);
-  };
-
-  // --- RENDU : VUE DÉTAILLÉE DU BREAKFAST (LECTEUR / VIDÉO) ---
   if (selectedBreakfast) {
-    const isDownloadedVideo = downloadedIds[`${selectedBreakfast.id}-video`];
-    const isDownloadedPdf = downloadedIds[`${selectedBreakfast.id}-pdf`];
-
     return (
       <View style={s.root}>
         <FiligraneWatermark opacity={0.15} />
@@ -229,10 +267,7 @@ export function BreakfastsScreen({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Retour à la liste des Breakfasts"
-              onPress={() => {
-                setSelectedBreakfast(null);
-                setIsPlaying(false);
-              }}
+              onPress={() => setReadingId(undefined)}
               style={({ pressed }) => [s.iconButton, pressed && s.pressed]}
             >
               <ArrowLeft size={22} color={c.text} strokeWidth={2} />
@@ -291,24 +326,26 @@ export function BreakfastsScreen({
               </Pressable>
             </View>
 
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Partager ce Breakfast"
-                onPress={() => handleShare(selectedBreakfast)}
-                style={({ pressed }) => [s.iconButton, pressed && s.pressed]}
-              >
-                <Share2 size={21} color={c.text} strokeWidth={1.75} />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Télécharger ce Breakfast"
-                onPress={() => handleDownloadClick(selectedBreakfast, activeMode)}
-                style={({ pressed }) => [s.iconButton, pressed && s.pressed]}
-              >
-                <Download size={21} color={c.text} strokeWidth={1.75} />
-              </Pressable>
-            </View>
+            {activeMode === 'read' && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Partager ce Breakfast"
+                  onPress={() => handleShare(selectedBreakfast)}
+                  style={({ pressed }) => [s.iconButton, pressed && s.pressed]}
+                >
+                  <Share2 size={21} color={c.text} strokeWidth={1.75} />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Télécharger ce Breakfast"
+                  onPress={() => onDownload({ item: selectedBreakfast, mode: 'read' })}
+                  style={({ pressed }) => [s.iconButton, pressed && s.pressed]}
+                >
+                  <Download size={21} color={c.text} strokeWidth={1.75} />
+                </Pressable>
+              </View>
+            )}
           </View>
 
           <ScrollView
@@ -321,46 +358,14 @@ export function BreakfastsScreen({
             {activeMode === 'watch' ? (
               // --- VUE VIDÉO ---
               <View>
-                {/* Cadre vidéo simulé 16:9 */}
                 <View style={s.videoPlayerFrame}>
-                  <Image
-                    source={selectedBreakfast.image}
-                    resizeMode="cover"
-                    style={StyleSheet.absoluteFill}
+                  <BreakfastVideoPlayer
+                    key={selectedBreakfast.id}
+                    breakfast={selectedBreakfast}
+                    playback={playback}
+                    onShare={() => handleShare(selectedBreakfast)}
+                    onDownload={() => onDownload({ item: selectedBreakfast, mode: 'watch' })}
                   />
-                  <LinearGradient
-                    colors={['rgba(17,26,42,0.1)', 'rgba(8,23,24,0.85)']}
-                    style={StyleSheet.absoluteFill}
-                  />
-
-                  {/* Bouton de lecture central */}
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={isPlaying ? 'Mettre en pause la vidéo' : 'Lire la vidéo'}
-                    onPress={() => setIsPlaying(!isPlaying)}
-                    style={({ pressed }) => [s.videoPlayBtn, pressed && s.pressed]}
-                  >
-                    {isPlaying ? (
-                      <Pause size={28} color="#0B2929" fill="#0B2929" />
-                    ) : (
-                      <Play size={28} color="#0B2929" fill="#0B2929" style={{ marginLeft: 3 }} />
-                    )}
-                  </Pressable>
-
-                  {/* Contrôles bas de vidéo */}
-                  <View style={s.videoControlsBar}>
-                    <Text style={s.videoTimer}>
-                      {isPlaying ? '02:45' : '00:00'} / {selectedBreakfast.duration}
-                    </Text>
-                    <View style={s.videoProgressTrack}>
-                      <View
-                        style={[
-                          s.videoProgressFill,
-                          { width: isPlaying ? '35%' : '0%' },
-                        ]}
-                      />
-                    </View>
-                  </View>
                 </View>
 
                 {/* Métadonnées et actions de la vidéo */}
@@ -375,12 +380,12 @@ export function BreakfastsScreen({
                   </View>
 
                   <Text style={s.detailTitle}>{selectedBreakfast.title}</Text>
-                  <Text style={s.authorLine}>Par {selectedBreakfast.author}</Text>
+                  {!!selectedBreakfast.author && <Text style={s.authorLine}>Par {selectedBreakfast.author}</Text>}
 
                   {/* Référence biblique */}
                   <View style={s.verseBanner}>
                     <Text style={s.verseRef}>{selectedBreakfast.scriptureRef}</Text>
-                    <Text style={s.verseExcerpt}>{selectedBreakfast.scriptureText}</Text>
+                    {!!selectedBreakfast.scriptureText && <Text style={s.verseExcerpt}>{selectedBreakfast.scriptureText}</Text>}
                   </View>
 
                   {/* Description et points clés */}
@@ -389,29 +394,6 @@ export function BreakfastsScreen({
                     <Text style={s.bodyText}>{selectedBreakfast.summary}</Text>
                   </View>
 
-                  {/* Bouton de téléchargement vidéo */}
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Télécharger la vidéo pour écoute hors-ligne"
-                    onPress={() => handleDownload(selectedBreakfast, 'video')}
-                    style={({ pressed }) => [
-                      s.downloadButton,
-                      isDownloadedVideo && s.downloadButtonSuccess,
-                      pressed && s.pressed,
-                    ]}
-                  >
-                    {isDownloadedVideo ? (
-                      <>
-                        <Check size={19} color="#FFFFFF" strokeWidth={2.5} />
-                        <Text style={s.downloadButtonLabel}>Vidéo disponible hors-ligne</Text>
-                      </>
-                    ) : (
-                      <>
-                        <Download size={19} color="#FFFFFF" strokeWidth={2} />
-                        <Text style={s.downloadButtonLabel}>Télécharger la vidéo</Text>
-                      </>
-                    )}
-                  </Pressable>
                 </View>
               </View>
             ) : (
@@ -430,30 +412,30 @@ export function BreakfastsScreen({
                   <Text accessibilityRole="header" style={s.readingMainTitle}>
                     {selectedBreakfast.title}
                   </Text>
-                  <Text style={s.readingAuthorText}>Par {selectedBreakfast.author}</Text>
+                  {!!selectedBreakfast.author && <Text style={s.readingAuthorText}>Par {selectedBreakfast.author}</Text>}
                 </View>
 
                 {/* Vignette d'illustration contenue et encadrée (sans aucun texte par-dessus) */}
-                <View style={s.readingVignette}>
-                  <Image
-                    source={selectedBreakfast.image}
-                    resizeMode="cover"
-                    style={s.readingVignetteImage}
+                {(selectedBreakfast.coverUrl ?? selectedBreakfast.thumbnailUrl) && (
+                  <ReadingCover
+                    key={selectedBreakfast.coverUrl ?? selectedBreakfast.thumbnailUrl}
+                    uri={(selectedBreakfast.coverUrl ?? selectedBreakfast.thumbnailUrl)!}
+                    style={s.readingVignette}
                   />
-                </View>
+                )}
 
                 <View style={s.detailContent}>
                   {/* Encart du verset style livre */}
-                  <View style={s.scriptureBookBox}>
-                    <Text style={s.quoteSymbol}>“</Text>
-                    <Text style={s.scriptureBookText}>
-                      {selectedBreakfast.scriptureText}
-                    </Text>
-                    <Text style={s.scriptureBookRef}>— {selectedBreakfast.scriptureRef}</Text>
-                  </View>
+                  {!!selectedBreakfast.scriptureRef && (
+                    <View style={s.scriptureBookBox}>
+                      {!!selectedBreakfast.scriptureText && <Text style={s.scriptureBookText}>{selectedBreakfast.scriptureText}</Text>}
+                      <Text style={s.scriptureBookRef}>{selectedBreakfast.scriptureRef}</Text>
+                    </View>
+                  )}
 
                   {/* Texte de la méditation */}
                   <View style={s.meditationBody}>
+                    {!!selectedBreakfast.summary && <Text style={s.meditationParagraph}>{selectedBreakfast.summary}</Text>}
                     {selectedBreakfast.text.split('\n\n').map((paragraph, idx) => (
                       <Text key={idx} style={s.meditationParagraph}>
                         {paragraph}
@@ -462,36 +444,23 @@ export function BreakfastsScreen({
                   </View>
 
                   {/* Encadré : Prière du jour */}
-                  <View style={s.prayerCard}>
+                  {!!selectedBreakfast.prayer && <View style={s.prayerCard}>
                     <View style={s.prayerHeader}>
                       <Sparkles size={18} color={c.action} />
                       <Text style={s.prayerTitle}>Prière du jour</Text>
                     </View>
                     <Text style={s.prayerBody}>{selectedBreakfast.prayer}</Text>
-                  </View>
+                  </View>}
 
                   {/* Action Télécharger le PDF */}
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Télécharger la méditation en PDF"
-                    onPress={() => handleDownload(selectedBreakfast, 'pdf')}
-                    style={({ pressed }) => [
-                      s.downloadButton,
-                      isDownloadedPdf && s.downloadButtonSuccess,
-                      pressed && s.pressed,
-                    ]}
+                    onPress={() => onDownload({ item: selectedBreakfast, mode: 'read' })}
+                    style={({ pressed }) => [s.downloadButton, pressed && s.pressed]}
                   >
-                    {isDownloadedPdf ? (
-                      <>
-                        <Check size={19} color="#FFFFFF" strokeWidth={2.5} />
-                        <Text style={s.downloadButtonLabel}>PDF enregistré hors-ligne</Text>
-                      </>
-                    ) : (
-                      <>
-                        <FileText size={19} color="#FFFFFF" strokeWidth={2} />
-                        <Text style={s.downloadButtonLabel}>Télécharger le PDF</Text>
-                      </>
-                    )}
+                    <FileText size={19} color="#FFFFFF" strokeWidth={2} />
+                    <Text style={s.downloadButtonLabel}>Télécharger le PDF</Text>
                   </Pressable>
                 </View>
               </View>
@@ -510,6 +479,9 @@ export function BreakfastsScreen({
         <ScrollView
           ref={feedRef}
           showsVerticalScrollIndicator={false}
+          refreshControl={onRefresh ? (
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.action} colors={[c.action]} />
+          ) : undefined}
           contentContainerStyle={[
             s.feedContainer,
             { paddingHorizontal: gutter, paddingBottom: navHeight + insets.bottom + 36 },
@@ -597,7 +569,7 @@ export function BreakfastsScreen({
             style={s.chipScroller}
             contentContainerStyle={s.chipScrollerContent}
           >
-            {CATEGORIES.map(category => {
+            {categories.map(category => {
               const selected = selectedTag === category;
               return (
                 <Pressable
@@ -625,140 +597,56 @@ export function BreakfastsScreen({
             })}
           </ScrollView>
 
-          {/* CARTE HÉRO : Breakfast du jour (si non masqué par recherche) */}
-          {showDailyHero && (
+          {showHero && heroBreakfast && (
             <View style={s.heroSection}>
-              <View style={[s.heroCard, { minHeight: compact ? 260 : 280 }]}>
-                {activeMode === 'watch' && isVideoPlaying ? (
-                  <View style={{ position: 'relative', width: '100%' }}>
-                    <BreakfastVideoPlayer
-                      breakfast={playingBreakfast}
-                      autoPlay={true}
-                      onTogglePlay={setIsVideoPlaying}
-                    />
-                    <View style={{ position: 'absolute', top: 14, right: 14, flexDirection: 'row', gap: 8, zIndex: 10 }}>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Partager ce Breakfast"
-                        onPress={() => handleShare(playingBreakfast)}
-                        style={({ pressed }) => [s.secondaryHeroAction, pressed && s.pressed]}
-                      >
-                        <Share2 size={18} color="#FFFFFF" strokeWidth={1.75} />
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Télécharger ce Breakfast"
-                        onPress={() => handleDownloadClick(playingBreakfast, 'watch')}
-                        style={({ pressed }) => [s.secondaryHeroAction, pressed && s.pressed]}
-                      >
-                        <Download size={18} color="#FFFFFF" strokeWidth={1.75} />
-                      </Pressable>
-                    </View>
-                  </View>
+              <View style={[s.heroCard, !showPlayer && { minHeight: compact ? 260 : 280 }]}>
+                {showPlayer ? (
+                  <BreakfastVideoPlayer
+                    key={heroBreakfast.id}
+                    breakfast={heroBreakfast}
+                    playback={playback}
+                    onRead={heroBreakfast.format === 'video' ? undefined : () => openReading(heroBreakfast)}
+                    onShare={() => handleShare(heroBreakfast)}
+                    onDownload={() => onDownload({ item: heroBreakfast, mode: 'all' })}
+                  />
                 ) : (
                   <>
-                    <Image
-                      source={activeMode === 'watch' ? playingBreakfast.image : dailyFeaturedBreakfast.image}
-                      resizeMode="cover"
+                    <HeroCoverBackground
+                      uri={
+                        activeMode === 'read'
+                          ? (heroBreakfast.coverUrl ?? heroBreakfast.thumbnailUrl)
+                          : (heroBreakfast.thumbnailUrl ?? heroBreakfast.coverUrl)
+                      }
                       style={[StyleSheet.absoluteFill, s.coverImage]}
                     />
                     <LinearGradient
-                      colors={[
-                        'rgba(17,26,42,0.15)',
-                        'rgba(13,27,29,0.5)',
-                        'rgba(8,23,24,0.95)',
-                      ]}
+                      colors={['rgba(17,26,42,0.15)', 'rgba(13,27,29,0.5)', 'rgba(8,23,24,0.95)']}
                       locations={[0, 0.35, 1]}
                       style={[StyleSheet.absoluteFill, s.coverImage]}
                     />
                     <FlameWatermark />
-
                     <View style={s.heroContent}>
                       <View style={s.heroTopRow}>
                         <View style={s.dailyBadge}>
-                          <Text style={s.dailyBadgeText}>Breakfast du jour</Text>
+                          <Text style={s.dailyBadgeText}>
+                            {heroBreakfast.id === dailyBreakfast?.id ? 'Breakfast du jour' : 'Dernière publication'}
+                          </Text>
                         </View>
                         <View style={s.heroDuration}>
                           <Clock3 size={15} color="#FFFFFF" strokeWidth={1.5} />
-                          <Text style={s.heroDurationText}>
-                            {activeMode === 'watch'
-                              ? playingBreakfast.duration
-                              : dailyFeaturedBreakfast.readTime}
-                          </Text>
+                          <Text style={s.heroDurationText}>{activeMode === 'watch' ? heroBreakfast.duration : heroBreakfast.readTime}</Text>
                         </View>
                       </View>
-
                       <View style={s.heroSpacer} />
-
-                      <Text
-                        accessibilityRole="header"
-                        textBreakStrategy="balanced"
-                        lineBreakStrategyIOS="push-out"
-                        style={[s.heroTitle, compact && { fontSize: 24, lineHeight: 30 }]}
-                      >
-                        {activeMode === 'watch' ? playingBreakfast.title : dailyFeaturedBreakfast.title}
+                      <Text accessibilityRole="header" textBreakStrategy="balanced" lineBreakStrategyIOS="push-out" style={[s.heroTitle, compact && { fontSize: 24, lineHeight: 30 }]}>
+                        {heroBreakfast.title}
                       </Text>
-
-                      <Text style={s.heroVerse}>
-                        {(activeMode === 'watch' ? playingBreakfast : dailyFeaturedBreakfast).scriptureRef} · {(activeMode === 'watch' ? playingBreakfast : dailyFeaturedBreakfast).author}
-                      </Text>
-
-                      {/* Actions de la carte du jour adaptées à l'onglet sélectionné */}
-                      <View style={s.heroActions}>
-                        {activeMode === 'watch' ? (
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel="Regarder la vidéo"
-                            onPress={() => setIsVideoPlaying(true)}
-                            style={({ pressed }) => [s.primaryHeroAction, pressed && s.pressed]}
-                          >
-                            <LinearGradient
-                              colors={['#54DDD0', '#00A99D']}
-                              start={{ x: 0, y: 0 }}
-                              end={{ x: 1, y: 1 }}
-                              style={s.heroGradientBtn}
-                            >
-                              <Play size={18} color="#0B2929" fill="#0B2929" />
-                              <Text style={s.primaryHeroLabel}>Regarder la vidéo</Text>
-                            </LinearGradient>
-                          </Pressable>
-                        ) : (
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel="Lire la méditation du jour"
-                            onPress={() => openBreakfastDetail(dailyFeaturedBreakfast, 'read')}
-                            style={({ pressed }) => [s.primaryHeroAction, pressed && s.pressed]}
-                          >
-                            <LinearGradient
-                              colors={['#54DDD0', '#00A99D']}
-                              start={{ x: 0, y: 0 }}
-                              end={{ x: 1, y: 1 }}
-                              style={s.heroGradientBtn}
-                            >
-                              <BookOpen size={18} color="#0B2929" />
-                              <Text style={s.primaryHeroLabel}>Lire la méditation</Text>
-                            </LinearGradient>
-                          </Pressable>
-                        )}
-
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Partager la méditation"
-                          onPress={() => handleShare(activeMode === 'watch' ? playingBreakfast : dailyFeaturedBreakfast)}
-                          style={({ pressed }) => [s.secondaryHeroAction, pressed && s.pressed]}
-                        >
-                          <Share2 size={19} color="#FFFFFF" strokeWidth={1.75} />
-                        </Pressable>
-
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Télécharger la méditation"
-                          onPress={() => handleDownloadClick(activeMode === 'watch' ? playingBreakfast : dailyFeaturedBreakfast, activeMode)}
-                          style={({ pressed }) => [s.secondaryHeroAction, pressed && s.pressed]}
-                        >
-                          <Download size={19} color="#FFFFFF" strokeWidth={1.75} />
-                        </Pressable>
-                      </View>
+                      <Text style={s.heroVerse}>{[heroBreakfast.scriptureRef, heroBreakfast.author].filter(Boolean).join(' · ')}</Text>
+                      <BreakfastCardActions
+                        onRead={heroBreakfast.format === 'video' ? undefined : () => openReading(heroBreakfast)}
+                        onShare={() => handleShare(heroBreakfast)}
+                        onDownload={() => onDownload({ item: heroBreakfast, mode: activeMode === 'watch' ? 'all' : 'read' })}
+                      />
                     </View>
                   </>
                 )}
@@ -771,8 +659,8 @@ export function BreakfastsScreen({
             <View style={s.archiveHeadingRow}>
               <Text accessibilityRole="header" style={s.archiveTitle}>
                 {searchQuery.trim()
-                  ? `Résultats (${filteredBreakfasts.length})`
-                  : 'Tous les Breakfasts'}
+                  ? `Résultats (${archiveBreakfasts.length})`
+                  : 'Breakfasts précédents'}
               </Text>
               {searchQuery.trim().length > 0 && (
                 <Pressable
@@ -786,50 +674,75 @@ export function BreakfastsScreen({
               )}
             </View>
 
-            {/* ÉTAT VIDE SI RECHERCHE SANS RÉSULTATS */}
-            {filteredBreakfasts.length === 0 ? (
+            {archiveBreakfasts.length === 0 ? (
               <View style={s.emptyState}>
                 <View style={s.emptyIconCircle}>
                   <BookOpen size={36} color={c.action} strokeWidth={1.5} />
                 </View>
-                <Text style={s.emptyTitle}>Aucun Breakfast trouvé</Text>
-                <Text style={s.emptySubtitle}>
-                  Aucune méditation ne correspond à « {searchQuery} ». Essayez avec un mot-clé comme
-                  « paix », « foi », ou une référence comme « Jean 15 ».
+                <Text style={s.emptyTitle}>
+                  {loading
+                    ? breakfastLoadingLabel
+                    : searchQuery.trim() || selectedTag !== 'Tous'
+                      ? 'Aucun Breakfast trouvé'
+                      : breakfasts.length === 0
+                        ? 'Aucun Breakfast publié pour le moment'
+                        : 'Aucun autre Breakfast'}
                 </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Réinitialiser la recherche"
-                  onPress={() => {
-                    setSearchQuery('');
-                    setSelectedTag('Tous');
-                  }}
-                  style={({ pressed }) => [s.emptyResetBtn, pressed && s.pressed]}
-                >
-                  <Text style={s.emptyResetBtnText}>Voir tout l’historique</Text>
-                </Pressable>
+                {!loading && <Text style={s.emptySubtitle}>
+                  {searchQuery.trim()
+                    ? `Aucune méditation ne correspond à « ${searchQuery} ».`
+                    : 'Dès que d’autres Breakfasts seront publiés, vous les retrouverez ici.'}
+                </Text>}
+                {(searchQuery.trim() || selectedTag !== 'Tous') ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Réinitialiser la recherche"
+                    onPress={() => {
+                      setSearchQuery('');
+                      setSelectedTag('Tous');
+                    }}
+                    style={({ pressed }) => [s.emptyResetBtn, pressed && s.pressed]}
+                  >
+                    <Text style={s.emptyResetBtnText}>Voir tout l’historique</Text>
+                  </Pressable>
+                ) : onRefresh ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Actualiser les Breakfasts"
+                    onPress={onRefresh}
+                    style={({ pressed }) => [s.emptyResetBtn, pressed && s.pressed]}
+                  >
+                    <Text style={s.emptyResetBtnText}>Actualiser</Text>
+                  </Pressable>
+                ) : null}
               </View>
             ) : (
               // CARTES DES BREAKFASTS
-              filteredBreakfasts.map(item => (
+              archiveBreakfasts.map(item => (
                 <Pressable
                   key={item.id}
                   accessibilityRole="button"
-                  accessibilityLabel={`${item.title}, ${item.date}, ${item.duration}`}
+                  accessibilityLabel={[item.title, item.date, item.duration].filter(Boolean).join(', ')}
                   onPress={() => {
                     if (activeMode === 'watch') {
-                      setPlayingBreakfast(item);
-                      setIsVideoPlaying(true);
+                      setWatchingId(item.id);
                       feedRef.current?.scrollTo({ y: 0, animated: true });
                     } else {
-                      openBreakfastDetail(item, 'read');
+                      openReading(item);
                     }
                   }}
                   style={({ pressed }) => [s.cardItem, pressed && s.pressed]}
                 >
                   {/* Miniature avec badge vidéo ou lecture */}
                   <View style={s.thumbnailWrapper}>
-                    <Image source={item.image} style={s.thumbnailImage} resizeMode="cover" />
+                    <HeroCoverBackground
+                      uri={
+                        activeMode === 'read'
+                          ? (item.coverUrl ?? item.thumbnailUrl)
+                          : (item.thumbnailUrl ?? item.coverUrl)
+                      }
+                      style={s.thumbnailImage}
+                    />
                     <LinearGradient
                       pointerEvents="none"
                       colors={['transparent', 'rgba(8,23,24,0.6)']}
@@ -849,16 +762,16 @@ export function BreakfastsScreen({
 
                   {/* Informations texte */}
                   <View style={s.cardInfo}>
-                    <View style={s.cardMetaRow}>
-                      <Text style={s.cardDate}>{item.date}</Text>
-                      <Text style={s.cardScripture}>{item.scriptureRef}</Text>
-                    </View>
+                    {!!(item.date || item.scriptureRef) && (
+                      <View style={s.cardMetaRow}>
+                        {!!item.date && <Text style={s.cardDate}>{item.date}</Text>}
+                        {!!item.scriptureRef && <Text style={s.cardScripture}>{item.scriptureRef}</Text>}
+                      </View>
+                    )}
                     <Text numberOfLines={2} style={s.cardTitle}>
                       {item.title}
                     </Text>
-                    <Text numberOfLines={2} style={s.cardSummary}>
-                      {item.summary}
-                    </Text>
+                    {!!item.summary && <Text numberOfLines={2} style={s.cardSummary}>{item.summary}</Text>}
                   </View>
 
                   <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />
@@ -869,12 +782,7 @@ export function BreakfastsScreen({
         </ScrollView>
       </View>
 
-      <DownloadModal
-        visible={downloadModalItem !== null}
-        onClose={() => setDownloadModalItem(null)}
-        breakfast={downloadModalItem}
-        onSelectOption={handleSelectDownloadFormat}
-      />
+
     </View>
   );
 }
@@ -1071,40 +979,6 @@ function createBreakfastStyles(c: ThemeColors, isDark: boolean) {
     marginTop: 6,
     marginBottom: 16,
   },
-  heroActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  primaryHeroAction: {
-    flex: 1,
-    height: 48,
-    borderRadius: 24,
-    overflow: 'hidden',
-  },
-  heroGradientBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 16,
-  },
-  primaryHeroLabel: {
-    fontFamily: fonts.heading,
-    fontSize: 15,
-    color: '#0B2929',
-  },
-  secondaryHeroAction: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.3)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
   archiveSection: {
     gap: 12,
   },
@@ -1288,63 +1162,7 @@ function createBreakfastStyles(c: ThemeColors, isDark: boolean) {
   detailScroll: {
     paddingTop: 8,
   },
-  videoPlayerFrame: {
-    marginHorizontal: 20,
-    marginTop: 10,
-    borderRadius: 20,
-    overflow: 'hidden',
-    aspectRatio: 16 / 9,
-    backgroundColor: '#000000',
-    position: 'relative',
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: c.divider,
-    shadowColor: '#111A2A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  videoPlayBtn: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#54DDD0',
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    elevation: 4,
-  },
-  videoControlsBar: {
-    position: 'absolute',
-    bottom: 12,
-    left: 16,
-    right: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  videoTimer: {
-    fontFamily: fonts.medium,
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
-    color: '#FFFFFF',
-  },
-  videoProgressTrack: {
-    flex: 1,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.3)',
-    overflow: 'hidden',
-  },
-  videoProgressFill: {
-    height: '100%',
-    backgroundColor: '#54DDD0',
-  },
+  videoPlayerFrame: { marginHorizontal: 20, marginTop: 10, borderRadius: 20, overflow: 'hidden' },
   readingEditorialHeader: {
     paddingHorizontal: 20,
     paddingTop: 16,
@@ -1391,11 +1209,12 @@ function createBreakfastStyles(c: ThemeColors, isDark: boolean) {
     color: c.muted,
   },
   readingVignette: {
+    alignSelf: 'stretch',
+    maxHeight: 420,
     marginHorizontal: 20,
-    height: 180,
     borderRadius: 20,
     overflow: 'hidden',
-    backgroundColor: '#1B293D',
+    backgroundColor: isDark ? c.surfaceRaised : c.mint,
     marginBottom: 16,
     borderWidth: 1,
     borderColor: c.divider,
@@ -1404,10 +1223,6 @@ function createBreakfastStyles(c: ThemeColors, isDark: boolean) {
     shadowOpacity: 0.08,
     shadowRadius: 8,
     elevation: 3,
-  },
-  readingVignetteImage: {
-    width: '100%',
-    height: '100%',
   },
   detailContent: {
     paddingHorizontal: 20,
@@ -1564,9 +1379,6 @@ function createBreakfastStyles(c: ThemeColors, isDark: boolean) {
     shadowOpacity: 0.25,
     shadowRadius: 5,
     elevation: 3,
-  },
-  downloadButtonSuccess: {
-    backgroundColor: '#0E705A',
   },
   downloadButtonLabel: {
     fontFamily: fonts.heading,
