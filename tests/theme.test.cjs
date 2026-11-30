@@ -123,6 +123,7 @@ function loadComponent(code, { width, fontScale = 1, platform = 'android', versi
     'react-native-safe-area-context': { useSafeAreaInsets: () => insets },
     'expo-blur': { BlurView: 'BlurView' },
     'lucide-react-native': new Proxy({}, { get: (_, icon) => icon }),
+    './BetaBadge': { BetaBadge: 'BetaBadge' },
     '../lib/theme': theme,
     '../lib/ThemeContext': { useTheme: () => ({ isDark: true, colors: theme.darkTheme, toggleTheme() {} }) },
   };
