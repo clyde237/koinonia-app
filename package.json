@@ -54,7 +54,10 @@
     "test:daily-verse": "node --test --test-isolation=none tests/daily-verse.test.cjs",
     "test:breakfasts": "node --test --test-isolation=none tests/breakfasts.test.cjs",
     "test:theme": "node --test --test-isolation=none tests/theme.test.cjs",
-    "test": "npm run test:bible && npm run test:daily-verse && npm run test:breakfasts && npm run test:theme"
+    "test:communities": "node --test --test-isolation=none tests/communities.test.cjs",
+    "test:events": "node --test --test-isolation=none tests/events.test.cjs",
+    "test": "npm run test:bible && npm run test:daily-verse && npm run test:breakfasts && npm run test:communities && npm run test:events && npm run test:theme && npm run test:auth",
+    "test:auth": "node --test --test-isolation=none tests/auth-errors.test.cjs"
   },
   "private": true
 }

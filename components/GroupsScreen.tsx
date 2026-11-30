@@ -1,12 +1,14 @@
 /** @jsxImportSource react */
-import React, { useState, useMemo, useRef, useEffect, type ComponentRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect, type ComponentRef, type Dispatch, type SetStateAction } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   BackHandler,
   Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,23 +16,20 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
   Bell,
   BellOff,
   ChevronRight,
   Clock3,
+  HeartHandshake,
   Info,
   Lock,
-  MessageSquare,
-  Moon,
-  Search,
+  LogOut,
   Send,
   Shield,
   Sparkles,
-  Sun,
   UserPlus,
   Users,
   X,
@@ -39,14 +38,71 @@ import { AppHeader } from './AppHeader';
 import { SearchBar } from './SearchBar';
 import { FiligraneWatermark } from './FiligraneWatermark';
 import {
-  initialCommunities,
-  type Community,
-  type CommunityMessage,
-} from '../data/communities';
+  CommunityApiError,
+  fetchCommunityMessages,
+  leaveOrCancelCommunity,
+  loadCommunities,
+  requestJoinCommunity,
+  resolveCommunityPalette,
+  sendCommunityMessage,
+  toggleCommunityNotifications,
+  type CommunityItem,
+  type CommunityMessageItem,
+} from '../lib/communities-api';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 
+function CommunityVisual({
+  group,
+  isDark,
+  iconSize,
+  style,
+}: {
+  group: CommunityItem;
+  isDark: boolean;
+  iconSize: number;
+  style: object;
+}) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const palette = resolveCommunityPalette(group.color);
+  const showPhoto = Boolean(group.photoUrl && failedUrl !== group.photoUrl);
+
+  if (showPhoto) {
+    return (
+      <View
+        style={[
+          style,
+          { backgroundColor: isDark ? palette.darkBg : palette.lightBg, overflow: 'hidden' },
+        ]}
+      >
+        <Image
+          source={{ uri: group.photoUrl }}
+          style={{ width: '100%', height: '100%' }}
+          resizeMode="cover"
+          onError={() => setFailedUrl(group.photoUrl ?? null)}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View
+      style={[
+        style,
+        { backgroundColor: isDark ? palette.darkBg : palette.lightBg, alignItems: 'center', justifyContent: 'center' },
+      ]}
+    >
+      <HeartHandshake size={iconSize} color={palette.accent} strokeWidth={1.75} />
+    </View>
+  );
+}
+
 type Props = {
+  communities?: CommunityItem[];
+  loading?: boolean;
+  refreshing?: boolean;
+  onRefresh?: () => void;
+  onUpdateCommunities?: Dispatch<SetStateAction<CommunityItem[]>>;
   onBack?: () => void;
   onOpenProfile?: () => void;
   onOpenNotifications?: () => void;
@@ -56,9 +112,12 @@ type Props = {
   onDetailOpenChange?: (open: boolean) => void;
 };
 
-const CATEGORIES = ['Tous', 'Prière', 'Villes', 'Jeunesse', 'Méditation', 'Famille'] as const;
-
 export function GroupsScreen({
+  communities: parentCommunities,
+  loading = false,
+  refreshing = false,
+  onRefresh,
+  onUpdateCommunities,
   onBack,
   onOpenProfile,
   onOpenNotifications,
@@ -67,37 +126,92 @@ export function GroupsScreen({
   navHeight = 80,
   onDetailOpenChange,
 }: Props) {
-  const { isDark, colors: c, toggleTheme } = useTheme();
+  const { isDark, colors: c } = useTheme();
   const s = useMemo(() => createGroupsStyles(c, isDark), [c, isDark]);
-  const { width, fontScale } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 370;
   const gutter = compact ? 16 : 20;
 
-  const [communities, setCommunities] = useState<Community[]>(initialCommunities);
+  const [localCommunities, setLocalCommunities] = useState<CommunityItem[]>([]);
+  const communities = parentCommunities ?? localCommunities;
+  const updateCommunities: Dispatch<SetStateAction<CommunityItem[]>> =
+    onUpdateCommunities ?? setLocalCommunities;
+
   const [activeTab, setActiveTab] = useState<'my-groups' | 'discover'>('my-groups');
   const [selectedCategory, setSelectedCategory] = useState<string>('Tous');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedGroup, setSelectedGroup] = useState<Community | null>(() => {
-    if (initialGroupId) {
-      return initialCommunities.find(g => g.id === initialGroupId) || null;
-    }
-    return null;
-  });
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(initialGroupId ?? null);
+  const selectedGroup = useMemo(
+    () => (selectedGroupId ? communities.find(g => g.id === selectedGroupId) ?? null : null),
+    [communities, selectedGroupId],
+  );
 
-  // État du chat interne
+  // État du chat réel
+  const [messages, setMessages] = useState<CommunityMessageItem[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [busyGroupId, setBusyGroupId] = useState<string | null>(null);
   const [inputText, setInputText] = useState('');
   const [showInfoModal, setShowInfoModal] = useState(false);
   const chatScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
-  // Synchronisation masquage de la bottom bar
   useEffect(() => {
-    if (onDetailOpenChange) {
-      onDetailOpenChange(selectedGroup !== null);
+    if (parentCommunities !== undefined) return;
+    const controller = new AbortController();
+    void loadCommunities(controller.signal).then(rows => {
+      if (!controller.signal.aborted) setLocalCommunities(rows);
+    });
+    return () => controller.abort();
+  }, [parentCommunities]);
+
+  // Charge et rafraîchit la conversation active toutes les 5 secondes tant que l'écran est ouvert.
+  useEffect(() => {
+    if (!selectedGroup || selectedGroup.myStatus !== 'member') {
+      setMessages([]);
+      return;
     }
+    let active = true;
+    const controller = new AbortController();
+    setMessagesLoading(true);
+
+    const fetchMsgs = (initial = false) => {
+      void fetchCommunityMessages(selectedGroup.id, controller.signal)
+        .then(rows => {
+          if (!active) return;
+          setMessages(rows);
+          if (initial && selectedGroup.unreadCount > 0) {
+            updateCommunities(prev =>
+              prev.map(g => (g.id === selectedGroup.id ? { ...g, unreadCount: 0 } : g)),
+            );
+          }
+        })
+        .catch(error => {
+          if (!active || controller.signal.aborted) return;
+          if (error instanceof CommunityApiError && (error.status === 403 || error.status === 404)) {
+            setSelectedGroupId(null);
+            onRefresh?.();
+            Alert.alert('Accès mis à jour', error.message);
+          }
+        })
+        .finally(() => {
+          if (active && initial) setMessagesLoading(false);
+        });
+    };
+
+    fetchMsgs(true);
+    const timer = setInterval(() => fetchMsgs(false), 5000);
+    return () => {
+      active = false;
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [selectedGroup?.id, selectedGroup?.myStatus]);
+
+  useEffect(() => {
+    onDetailOpenChange?.(selectedGroup !== null);
   }, [selectedGroup, onDetailOpenChange]);
 
-  // Gestion du retour physique Android
   useEffect(() => {
     const handler = BackHandler.addEventListener('hardwareBackPress', () => {
       if (showInfoModal) {
@@ -105,7 +219,7 @@ export function GroupsScreen({
         return true;
       }
       if (selectedGroup) {
-        setSelectedGroup(null);
+        setSelectedGroupId(null);
         return true;
       }
       if (searchQuery.trim().length > 0) {
@@ -121,23 +235,21 @@ export function GroupsScreen({
     return () => handler.remove();
   }, [selectedGroup, showInfoModal, searchQuery, onBack]);
 
-  // Filtrage des groupes
+  const categories = useMemo(() => {
+    const dynamic = Array.from(new Set(communities.map(g => g.category).filter(Boolean)));
+    return ['Tous', ...dynamic];
+  }, [communities]);
+
   const filteredCommunities = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return communities.filter(g => {
-      // Filtrage par onglet
-      if (activeTab === 'my-groups') {
-        if (g.status === 'discoverable') return false;
-      } else {
-        if (g.status !== 'discoverable') return false;
-      }
+      const isMine = g.myStatus === 'member' || g.myStatus === 'pending';
+      if (activeTab === 'my-groups' && !isMine) return false;
+      if (activeTab === 'discover' && isMine) return false;
 
-      // Filtrage par catégorie (dans découvrir)
-      if (activeTab === 'discover' && selectedCategory !== 'Tous') {
-        if (g.category !== selectedCategory) return false;
+      if (activeTab === 'discover' && selectedCategory !== 'Tous' && g.category !== selectedCategory) {
+        return false;
       }
-
-      // Filtrage par recherche textuelle
       if (!q) return true;
       return (
         g.name.toLowerCase().includes(q) ||
@@ -148,139 +260,169 @@ export function GroupsScreen({
     });
   }, [communities, activeTab, selectedCategory, searchQuery]);
 
-  // Séparation pour "Mes groupes" : actifs vs en attente
   const myActiveGroups = useMemo(
-    () => filteredCommunities.filter(g => g.status === 'member'),
-    [filteredCommunities]
+    () => filteredCommunities.filter(g => g.myStatus === 'member'),
+    [filteredCommunities],
   );
   const myPendingGroups = useMemo(
-    () => filteredCommunities.filter(g => g.status === 'pending'),
-    [filteredCommunities]
+    () => filteredCommunities.filter(g => g.myStatus === 'pending'),
+    [filteredCommunities],
   );
 
-  // Demande d'adhésion
-  const handleRequestJoin = (group: Community) => {
-    setCommunities(prev =>
-      prev.map(g => (g.id === group.id ? { ...g, status: 'pending' } : g))
-    );
+  const handleRequestJoin = async (group: CommunityItem) => {
+    if (busyGroupId) return;
+    setBusyGroupId(group.id);
+    try {
+      const status = await requestJoinCommunity(group.id);
+      updateCommunities(prev =>
+        prev.map(g => (g.id === group.id ? { ...g, myStatus: status, decisionReason: undefined } : g)),
+      );
+      Alert.alert(
+        'Demande transmise',
+        `Votre demande pour rejoindre « ${group.name} » a bien été enregistrée. Un administrateur de cette communauté validera votre adhésion.`,
+        [{ text: 'Compris' }],
+      );
+      onRefresh?.();
+    } catch (err) {
+      Alert.alert('Adhésion impossible', err instanceof Error ? err.message : 'Veuillez réessayer.');
+    } finally {
+      setBusyGroupId(null);
+    }
+  };
+
+  const handleCancelOrLeave = (group: CommunityItem) => {
+    const isPending = group.myStatus === 'pending';
     Alert.alert(
-      'Demande transmise',
-      `Votre demande pour rejoindre « ${group.name} » a bien été envoyée à l’administrateur (${group.adminName}). Vous serez notifié dès sa validation.`,
-      [{ text: 'Compris' }]
+      isPending ? 'Annuler la demande ?' : `Quitter « ${group.name} » ?`,
+      isPending
+        ? 'Votre demande d’adhésion en attente sera retirée.'
+        : 'Vous ne recevrez plus les messages de cette communauté et devrez refaire une demande pour revenir.',
+      [
+        { text: 'Conserver', style: 'cancel' },
+        {
+          text: isPending ? 'Annuler la demande' : 'Quitter',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setBusyGroupId(group.id);
+              try {
+                await leaveOrCancelCommunity(group.id);
+                updateCommunities(prev =>
+                  prev.map(g => (g.id === group.id ? { ...g, myStatus: 'none', myRole: null } : g)),
+                );
+                if (selectedGroupId === group.id) setSelectedGroupId(null);
+                setShowInfoModal(false);
+                onRefresh?.();
+              } catch (err) {
+                Alert.alert('Opération impossible', err instanceof Error ? err.message : 'Veuillez réessayer.');
+              } finally {
+                setBusyGroupId(null);
+              }
+            })();
+          },
+        },
+      ],
     );
   };
 
-  // Toggle notifications pour ce groupe
-  const handleToggleNotifications = (groupId: string) => {
-    setCommunities(prev =>
-      prev.map(g => {
-        if (g.id === groupId) {
-          const next = !g.notificationsEnabled;
-          Alert.alert(
-            next ? 'Notifications activées' : 'Notifications désactivées',
-            next
-              ? `Vous recevrez les alertes de messages pour « ${g.name} ».`
-              : `Les alertes de messages sont désormais en sourdine pour « ${g.name} ».`
-          );
-          return { ...g, notificationsEnabled: next };
-        }
-        return g;
-      })
+  const handleToggleNotifications = async (group: CommunityItem) => {
+    const next = !group.notificationsEnabled;
+    updateCommunities(prev =>
+      prev.map(g => (g.id === group.id ? { ...g, notificationsEnabled: next } : g)),
     );
+    try {
+      await toggleCommunityNotifications(group.id, next);
+      Alert.alert(
+        next ? 'Notifications activées' : 'Notifications désactivées',
+        next
+          ? `Vous recevrez les alertes pour « ${group.name} ».`
+          : `Les alertes sont en sourdine pour « ${group.name} ».`,
+      );
+    } catch (err) {
+      updateCommunities(prev =>
+        prev.map(g => (g.id === group.id ? { ...g, notificationsEnabled: !next } : g)),
+      );
+      Alert.alert('Réglage indisponible', err instanceof Error ? err.message : 'Veuillez réessayer.');
+    }
   };
 
-  // Envoi d'un message dans le groupe
-  const handleSendMessage = () => {
+  const handleSendMessage = async () => {
     const text = inputText.trim();
-    if (!text || !selectedGroup) return;
-
-    const newMessage: CommunityMessage = {
-      id: `msg-${Date.now()}`,
-      senderName: 'Moi',
-      avatarInitials: 'M',
-      text,
-      time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
-      isMe: true,
-    };
-
-    setCommunities(prev =>
-      prev.map(g => {
-        if (g.id === selectedGroup.id) {
-          return {
-            ...g,
-            messages: [...g.messages, newMessage],
-          };
-        }
-        return g;
-      })
-    );
-
-    setSelectedGroup(prev =>
-      prev ? { ...prev, messages: [...prev.messages, newMessage] } : null
-    );
-
-    setInputText('');
-
-    setTimeout(() => {
-      chatScrollRef.current?.scrollToEnd({ animated: true });
-    }, 100);
+    if (!text || !selectedGroup || sending) return;
+    setSending(true);
+    try {
+      const created = await sendCommunityMessage(selectedGroup.id, text);
+      setMessages(prev => [...prev, created]);
+      setInputText('');
+      setTimeout(() => {
+        chatScrollRef.current?.scrollToEnd({ animated: true });
+      }, 80);
+    } catch (err) {
+      Alert.alert('Envoi impossible', err instanceof Error ? err.message : 'Veuillez réessayer.');
+    } finally {
+      setSending(false);
+    }
   };
 
-  // --- RENDU : VUE DE CONVERSATION D’UNE COMMUNAUTÉ (CHAT) ---
+  const renderBadgeIcon = (group: CommunityItem, size: number, containerStyle: object) => (
+    <CommunityVisual group={group} isDark={isDark} iconSize={size} style={containerStyle} />
+  );
+
+  // --- VUE DE CONVERSATION ---
   if (selectedGroup) {
-    const isMember = selectedGroup.status === 'member';
+    const isMember = selectedGroup.myStatus === 'member';
+    const canWrite = isMember && (!selectedGroup.readOnly || selectedGroup.myRole === 'moderator');
 
     return (
       <View style={s.root}>
         <FiligraneWatermark opacity={0.15} />
         <View style={s.grow}>
-          {/* Header du Chat */}
           <View style={s.chatHeader}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Retour aux communautés"
-              onPress={() => setSelectedGroup(null)}
+              onPress={() => setSelectedGroupId(null)}
               style={({ pressed }) => [s.iconButton, pressed && s.pressed]}
             >
               <ArrowLeft size={22} color={c.text} strokeWidth={2} />
             </Pressable>
 
-            {/* Avatar et Infos du groupe */}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Détails de ${selectedGroup.name}`}
               onPress={() => setShowInfoModal(true)}
               style={s.chatHeaderCenter}
             >
-              <Image source={selectedGroup.image} style={s.chatHeaderAvatar} resizeMode="cover" />
+              {renderBadgeIcon(selectedGroup, 20, s.chatHeaderAvatar)}
               <View style={s.chatHeaderTexts}>
                 <Text numberOfLines={1} style={s.chatHeaderTitle}>
                   {selectedGroup.name}
                 </Text>
                 <Text numberOfLines={1} style={s.chatHeaderSubtitle}>
-                  {selectedGroup.membersCount} membres {selectedGroup.readOnly ? '· Lecture seule' : ''}
+                  {selectedGroup.membersCount} membre(s) {selectedGroup.readOnly ? '· Lecture seule' : ''}
                 </Text>
               </View>
             </Pressable>
 
-            {/* Actions : Cloche de notification et Info */}
             <View style={s.chatHeaderActions}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  selectedGroup.notificationsEnabled
-                    ? 'Désactiver les alertes pour ce groupe'
-                    : 'Activer les alertes pour ce groupe'
-                }
-                onPress={() => handleToggleNotifications(selectedGroup.id)}
-                style={({ pressed }) => [s.iconButton, pressed && s.pressed]}
-              >
-                {selectedGroup.notificationsEnabled ? (
-                  <Bell size={20} color={c.action} strokeWidth={2} />
-                ) : (
-                  <BellOff size={20} color={c.muted} strokeWidth={1.5} />
-                )}
-              </Pressable>
+              {isMember && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    selectedGroup.notificationsEnabled
+                      ? 'Désactiver les alertes pour ce groupe'
+                      : 'Activer les alertes pour ce groupe'
+                  }
+                  onPress={() => handleToggleNotifications(selectedGroup)}
+                  style={({ pressed }) => [s.iconButton, pressed && s.pressed]}
+                >
+                  {selectedGroup.notificationsEnabled ? (
+                    <Bell size={20} color={c.action} strokeWidth={2} />
+                  ) : (
+                    <BellOff size={20} color={c.muted} strokeWidth={1.5} />
+                  )}
+                </Pressable>
+              )}
 
               <Pressable
                 accessibilityRole="button"
@@ -293,7 +435,6 @@ export function GroupsScreen({
             </View>
           </View>
 
-          {/* Modal / Tiroir d'informations sur la communauté */}
           {showInfoModal && (
             <View style={s.infoCardDrawer}>
               <View style={s.infoCardDrawerHeader}>
@@ -309,21 +450,38 @@ export function GroupsScreen({
               </View>
               <Text style={s.infoCardDrawerBody}>{selectedGroup.description}</Text>
               <View style={s.infoMetaRow}>
-                <Text style={s.infoMetaLabel}>Responsable :</Text>
+                <Text style={s.infoMetaLabel}>Responsables :</Text>
                 <Text style={s.infoMetaValue}>{selectedGroup.adminName}</Text>
               </View>
               <View style={s.infoMetaRow}>
                 <Text style={s.infoMetaLabel}>Mode d’échange :</Text>
                 <Text style={s.infoMetaValue}>
                   {selectedGroup.readOnly
-                    ? 'Lecture seule (annonces officielles)'
-                    : 'Discussions et prières ouvertes à tous'}
+                    ? 'Lecture seule (responsables et animateurs)'
+                    : 'Discussions et prières ouvertes aux membres'}
                 </Text>
               </View>
+              {selectedGroup.myRole === 'moderator' && (
+                <View style={s.infoMetaRow}>
+                  <Text style={s.infoMetaLabel}>Votre rôle :</Text>
+                  <Text style={s.infoMetaValue}>Animateur</Text>
+                </View>
+              )}
+              {selectedGroup.myStatus !== 'none' && (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => handleCancelOrLeave(selectedGroup)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, paddingVertical: 6 }}
+                >
+                  <LogOut size={15} color={c.critical} />
+                  <Text style={{ fontFamily: fonts.heading, fontSize: 13, color: c.critical }}>
+                    {selectedGroup.myStatus === 'pending' ? 'Annuler ma demande' : 'Quitter la communauté'}
+                  </Text>
+                </Pressable>
+              )}
             </View>
           )}
 
-          {/* Fil de discussion */}
           <KeyboardAvoidingView
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             style={s.grow}
@@ -333,7 +491,6 @@ export function GroupsScreen({
               showsVerticalScrollIndicator={false}
               contentContainerStyle={s.chatMessagesContainer}
             >
-              {/* Message de bienvenue et règles spirituelles */}
               <View style={s.welcomeSystemBox}>
                 <Shield size={20} color={c.action} />
                 <Text style={s.welcomeSystemTitle}>Espace de communion fraternelle</Text>
@@ -342,78 +499,97 @@ export function GroupsScreen({
                 </Text>
               </View>
 
-              {/* Date du jour */}
-              <View style={s.dateDivider}>
-                <View style={s.dateDividerLine} />
-                <Text style={s.dateDividerText}>Aujourd’hui</Text>
-                <View style={s.dateDividerLine} />
-              </View>
-
-              {/* Messages du groupe */}
-              {selectedGroup.messages.map(msg => (
-                <View
-                  key={msg.id}
-                  style={[s.messageRow, msg.isMe ? s.messageRowMe : s.messageRowOther]}
-                >
-                  {!msg.isMe && (
-                    <View style={s.senderAvatar}>
-                      <Text style={s.senderAvatarText}>{msg.avatarInitials}</Text>
-                    </View>
+              {!isMember ? (
+                <View style={s.welcomeSystemBox}>
+                  <Text style={s.welcomeSystemTitle}>
+                    {selectedGroup.myStatus === 'pending'
+                      ? 'Validation en attente'
+                      : 'Adhésion requise'}
+                  </Text>
+                  <Text style={s.welcomeSystemText}>
+                    {selectedGroup.myStatus === 'pending'
+                      ? 'Un administrateur de cette communauté doit valider votre adhésion pour accéder aux messages.'
+                      : 'Demandez à rejoindre cette communauté pour participer aux échanges.'}
+                  </Text>
+                  {selectedGroup.myStatus !== 'pending' && (
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={busyGroupId === selectedGroup.id}
+                      onPress={() => handleRequestJoin(selectedGroup)}
+                      style={({ pressed }) => [s.joinButton, { marginTop: 10 }, pressed && s.pressed]}
+                    >
+                      <UserPlus size={16} color="#FFFFFF" strokeWidth={2} />
+                      <Text style={s.joinButtonText}>Rejoindre</Text>
+                    </Pressable>
                   )}
-
+                </View>
+              ) : messagesLoading ? (
+                <ActivityIndicator color={c.action} style={{ marginTop: 24 }} />
+              ) : messages.length === 0 ? (
+                <View style={s.welcomeSystemBox}>
+                  <Text style={s.welcomeSystemText}>
+                    Aucun message pour le moment. Soyez le premier à partager un sujet de prière.
+                  </Text>
+                </View>
+              ) : (
+                messages.map(msg => (
                   <View
-                    style={[
-                      s.messageBubble,
-                      msg.isMe ? s.messageBubbleMe : s.messageBubbleOther,
-                    ]}
+                    key={msg.id}
+                    style={[s.messageRow, msg.isMe ? s.messageRowMe : s.messageRowOther]}
                   >
                     {!msg.isMe && (
-                      <View style={s.senderHeaderRow}>
-                        <Text style={s.senderName}>{msg.senderName}</Text>
-                        {msg.senderRole === 'Admin' && (
-                          <View style={s.adminBadge}>
-                            <Text style={s.adminBadgeText}>Admin</Text>
-                          </View>
-                        )}
-                        {msg.senderRole === 'Animateur' && (
-                          <View style={s.animBadge}>
-                            <Text style={s.animBadgeText}>Animateur</Text>
-                          </View>
-                        )}
+                      <View style={s.senderAvatar}>
+                        <Text style={s.senderAvatarText}>{msg.avatarInitials}</Text>
                       </View>
                     )}
 
-                    <Text style={[s.messageText, msg.isMe && s.messageTextMe]}>
-                      {msg.text}
-                    </Text>
+                    <View
+                      style={[
+                        s.messageBubble,
+                        msg.isMe ? s.messageBubbleMe : s.messageBubbleOther,
+                      ]}
+                    >
+                      {!msg.isMe && (
+                        <View style={s.senderHeaderRow}>
+                          <Text style={s.senderName}>{msg.senderName}</Text>
+                          {msg.senderRole === 'admin' && (
+                            <View style={s.adminBadge}>
+                              <Text style={s.adminBadgeText}>Admin</Text>
+                            </View>
+                          )}
+                          {msg.senderRole === 'moderator' && (
+                            <View style={s.animBadge}>
+                              <Text style={s.animBadgeText}>Animateur</Text>
+                            </View>
+                          )}
+                        </View>
+                      )}
 
-                    <Text style={[s.messageTime, msg.isMe && s.messageTimeMe]}>
-                      {msg.time}
-                    </Text>
+                      <Text style={[s.messageText, msg.isMe && s.messageTextMe]}>
+                        {msg.body}
+                      </Text>
+
+                      <Text style={[s.messageTime, msg.isMe && s.messageTimeMe]}>
+                        {msg.timeLabel}
+                      </Text>
+                    </View>
                   </View>
-                </View>
-              ))}
+                ))
+              )}
             </ScrollView>
 
-            {/* Zone de saisie OU Banderole Lecture seule */}
-            {selectedGroup.readOnly ? (
+            {isMember && !canWrite ? (
               <View style={[s.readOnlyBanner, { paddingBottom: Math.max(insets.bottom, 16) }]}>
                 <Lock size={18} color="#6B4823" />
                 <View style={s.readOnlyTexts}>
                   <Text style={s.readOnlyTitle}>Mode lecture seule</Text>
                   <Text style={s.readOnlySubtitle}>
-                    Seuls les administrateurs peuvent publier dans cette communauté.
+                    Seuls les responsables et animateurs peuvent publier dans cette communauté.
                   </Text>
                 </View>
               </View>
-            ) : isMember ? (
-              <View
-                style={[
-                  s.chatComposerRoot,
-                  { paddingBottom: Math.max(insets.bottom, 12) },
-                ]}
-              >
-                {/* Raccourcis émojis rapides */}
+            ) : canWrite ? (
+              <View style={[s.chatComposerRoot, { paddingBottom: Math.max(insets.bottom, 12) }]}>
                 <View style={s.quickEmojisRow}>
                   {['🙏 Amen', '🙌 Gloire à Dieu', '🔥', '❤️', 'Prière'].map(item => (
                     <Pressable
@@ -427,7 +603,6 @@ export function GroupsScreen({
                   ))}
                 </View>
 
-                {/* Champ de saisie et bouton d'envoi */}
                 <View style={s.chatInputBar}>
                   <TextInput
                     value={inputText}
@@ -436,15 +611,16 @@ export function GroupsScreen({
                     placeholderTextColor={c.muted}
                     style={s.chatTextInput}
                     multiline
+                    editable={!sending}
                   />
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Envoyer le message"
-                    disabled={!inputText.trim()}
+                    disabled={!inputText.trim() || sending}
                     onPress={handleSendMessage}
                     style={({ pressed }) => [
                       s.sendBtn,
-                      !inputText.trim() && s.sendBtnDisabled,
+                      (!inputText.trim() || sending) && s.sendBtnDisabled,
                       pressed && s.pressed,
                     ]}
                   >
@@ -452,33 +628,40 @@ export function GroupsScreen({
                   </Pressable>
                 </View>
               </View>
-            ) : (
+            ) : selectedGroup.myStatus === 'pending' ? (
               <View style={[s.pendingBanner, { paddingBottom: Math.max(insets.bottom, 16) }]}>
                 <Clock3 size={18} color={c.action} strokeWidth={controls.iconStroke} />
                 <Text style={s.pendingBannerText}>
                   Votre demande est en cours de validation par les responsables.
                 </Text>
               </View>
-            )}
+            ) : null}
           </KeyboardAvoidingView>
         </View>
       </View>
     );
   }
 
-  // --- RENDU : PAGE PRINCIPALE DES COMMUNAUTÉS ---
+  // --- LISTE PRINCIPALE DES COMMUNAUTÉS ---
   return (
     <View style={s.root}>
       <FiligraneWatermark opacity={0.15} />
       <View style={s.grow}>
         <ScrollView
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => onRefresh?.()}
+              tintColor={c.action}
+              colors={[c.action]}
+            />
+          }
           contentContainerStyle={[
             s.mainScroll,
             { paddingHorizontal: gutter, paddingBottom: navHeight + insets.bottom + 36 },
           ]}
         >
-          {/* En-tête unifié de la page */}
           <AppHeader
             title="Communautés"
             subtitle="Prière fraternelle et partage"
@@ -488,17 +671,15 @@ export function GroupsScreen({
             unreadNotifCount={unreadNotifCount}
           />
 
-          {/* Barre de recherche dédiée */}
           <View style={s.searchContainer}>
             <SearchBar
               value={searchQuery}
               onChangeText={setSearchQuery}
               onClear={() => setSearchQuery('')}
-              placeholder="Rechercher une communauté, un thème, une ville…"
+              placeholder="Rechercher une communauté, un thème…"
             />
           </View>
 
-          {/* Deux onglets principaux : « Mes groupes » et « Découvrir » */}
           <View accessibilityRole="tablist" style={s.tabsContainer}>
             <Pressable
               accessibilityRole="tab"
@@ -553,15 +734,14 @@ export function GroupsScreen({
             </Pressable>
           </View>
 
-          {/* Filtres par thèmes si dans l'onglet « Découvrir » */}
-          {activeTab === 'discover' && (
+          {activeTab === 'discover' && categories.length > 1 && (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               style={s.chipScroller}
               contentContainerStyle={s.chipScrollerContent}
             >
-              {CATEGORIES.map(category => {
+              {categories.map(category => {
                 const selected = selectedCategory === category;
                 return (
                   <Pressable
@@ -590,10 +770,15 @@ export function GroupsScreen({
             </ScrollView>
           )}
 
-          {/* CONTENU DE L'ONGLET « MES GROUPES » */}
-          {activeTab === 'my-groups' && (
+          {loading && !communities.length ? (
+            <View style={s.emptyState}>
+              <ActivityIndicator color={c.action} size="large" />
+              <Text style={[s.emptySubtitle, { marginTop: 12, marginBottom: 0 }]}>
+                Chargement des communautés…
+              </Text>
+            </View>
+          ) : activeTab === 'my-groups' ? (
             <View style={s.groupsSection}>
-              {/* Groupes actifs */}
               {myActiveGroups.length > 0 && (
                 <View style={s.sectionBlock}>
                   <Text accessibilityRole="header" style={s.sectionHeaderTitle}>Groupes rejoints</Text>
@@ -603,10 +788,10 @@ export function GroupsScreen({
                         key={group.id}
                         accessibilityRole="button"
                         accessibilityLabel={`Ouvrir le groupe ${group.name}`}
-                        onPress={() => setSelectedGroup(group)}
+                        onPress={() => setSelectedGroupId(group.id)}
                         style={({ pressed }) => [s.groupCard, pressed && s.pressed]}
                       >
-                        <Image source={group.image} style={s.groupAvatar} resizeMode="cover" />
+                        {renderBadgeIcon(group, 26, s.groupAvatar)}
 
                         <View style={s.groupDetails}>
                           <View style={s.groupTitleRow}>
@@ -626,7 +811,7 @@ export function GroupsScreen({
 
                           <View style={s.groupMetaRow}>
                             <Text style={s.membersCountText}>
-                              {group.membersCount} membres
+                              {group.membersCount} membre(s)
                             </Text>
                             {group.readOnly && (
                               <View style={s.readOnlyPill}>
@@ -644,14 +829,13 @@ export function GroupsScreen({
                 </View>
               )}
 
-              {/* Groupes en attente de validation */}
               {myPendingGroups.length > 0 && (
                 <View style={s.sectionBlock}>
                   <Text accessibilityRole="header" style={s.sectionHeaderTitle}>Demandes en attente</Text>
                   <View style={s.cardList}>
                     {myPendingGroups.map(group => (
                       <View key={group.id} style={s.groupCardPending}>
-                        <Image source={group.image} style={s.groupAvatar} resizeMode="cover" />
+                        {renderBadgeIcon(group, 26, s.groupAvatar)}
 
                         <View style={s.groupDetails}>
                           <Text textBreakStrategy="balanced" style={s.groupName}>
@@ -661,9 +845,20 @@ export function GroupsScreen({
                             {group.description}
                           </Text>
 
-                          <View style={s.pendingBadge}>
-                            <Clock3 size={14} color={c.amberText} strokeWidth={controls.iconStroke} />
-                            <Text style={s.pendingBadgeText}>En attente</Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
+                            <View style={s.pendingBadge}>
+                              <Clock3 size={14} color={c.amberText} strokeWidth={controls.iconStroke} />
+                              <Text style={s.pendingBadgeText}>En attente</Text>
+                            </View>
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() => handleCancelOrLeave(group)}
+                              disabled={busyGroupId === group.id}
+                            >
+                              <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: c.muted }}>
+                                Annuler
+                              </Text>
+                            </Pressable>
                           </View>
                         </View>
                       </View>
@@ -672,7 +867,6 @@ export function GroupsScreen({
                 </View>
               )}
 
-              {/* État vide si aucun groupe rejoint */}
               {myActiveGroups.length === 0 && myPendingGroups.length === 0 && (
                 <View style={s.emptyState}>
                   <View style={s.emptyIconCircle}>
@@ -680,8 +874,7 @@ export function GroupsScreen({
                   </View>
                   <Text style={s.emptyTitle}>Aucune communauté pour l’instant</Text>
                   <Text style={s.emptySubtitle}>
-                    Découvrez les communautés de prière et d’intercession proposées par Koinonia
-                    pour cheminer ensemble dans la foi.
+                    Explorez les communautés disponibles pour envoyer votre demande d’adhésion.
                   </Text>
                   <Pressable
                     accessibilityRole="button"
@@ -694,68 +887,77 @@ export function GroupsScreen({
                 </View>
               )}
             </View>
-          )}
-
-          {/* CONTENU DE L'ONGLET « DÉCOUVRIR » */}
-          {activeTab === 'discover' && (
+          ) : (
             <View style={s.groupsSection}>
               {filteredCommunities.length === 0 ? (
                 <View style={s.emptyState}>
-                  <Text style={s.emptyTitle}>Aucune communauté trouvée</Text>
+                  <Text style={s.emptyTitle}>Aucune communauté disponible</Text>
                   <Text style={s.emptySubtitle}>
-                    Aucune communauté ne correspond à vos critères de recherche. Essayez un autre
-                    thème.
+                    {searchQuery.trim() || selectedCategory !== 'Tous'
+                      ? 'Aucune communauté ne correspond à votre filtre.'
+                      : 'Aucune nouvelle communauté à découvrir pour le moment.'}
                   </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => {
-                      setSearchQuery('');
-                      setSelectedCategory('Tous');
-                    }}
-                    style={({ pressed }) => [s.emptyActionBtn, pressed && s.pressed]}
-                  >
-                    <Text style={s.emptyActionBtnText}>Réinitialiser les filtres</Text>
-                  </Pressable>
+                  {(searchQuery.trim() || selectedCategory !== 'Tous') && (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setSearchQuery('');
+                        setSelectedCategory('Tous');
+                      }}
+                      style={({ pressed }) => [s.emptyActionBtn, pressed && s.pressed]}
+                    >
+                      <Text style={s.emptyActionBtnText}>Réinitialiser les filtres</Text>
+                    </Pressable>
+                  )}
                 </View>
               ) : (
                 <View style={s.cardList}>
                   {filteredCommunities.map(group => (
-                    <View key={group.id} style={s.discoverCard}>
-                      <Image source={group.image} style={s.discoverCover} resizeMode="cover" />
+                      <View key={group.id} style={s.discoverCard}>
+                        <CommunityVisual group={group} isDark={isDark} iconSize={42} style={s.discoverCover} />
 
-                      <View style={s.discoverContent}>
-                        <View style={s.discoverTopRow}>
-                          <View style={s.categoryTagBadge}>
-                            <Text style={s.categoryTagText}>{group.category}</Text>
-                          </View>
-                          {group.readOnly && (
-                            <View style={s.readOnlyPill}>
-                              <Lock size={11} color="#6B4823" />
-                              <Text style={s.readOnlyPillText}>Lecture seule</Text>
+                        <View style={s.discoverContent}>
+                          <View style={s.discoverTopRow}>
+                            <View style={s.categoryTagBadge}>
+                              <Text style={s.categoryTagText}>{group.category}</Text>
                             </View>
+                            {group.readOnly && (
+                              <View style={s.readOnlyPill}>
+                                <Lock size={11} color="#6B4823" />
+                                <Text style={s.readOnlyPillText}>Lecture seule</Text>
+                              </View>
+                            )}
+                          </View>
+
+                          <Text style={s.discoverTitle}>{group.name}</Text>
+                          <Text style={s.discoverDesc}>{group.description}</Text>
+
+                          {group.myStatus === 'rejected' && (
+                            <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: c.critical }}>
+                              Demande précédente refusée{group.decisionReason ? ` : ${group.decisionReason}` : ''}
+                            </Text>
                           )}
-                        </View>
 
-                        <Text style={s.discoverTitle}>{group.name}</Text>
-                        <Text style={s.discoverDesc}>{group.description}</Text>
+                          <View style={s.discoverFooter}>
+                            <Text style={s.discoverMeta}>
+                              {group.membersCount} membre(s) · {group.adminName}
+                            </Text>
 
-                        <View style={s.discoverFooter}>
-                          <Text style={s.discoverMeta}>
-                            {group.membersCount} membres · {group.adminName}
-                          </Text>
-
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={`Demander à rejoindre ${group.name}`}
-                            onPress={() => handleRequestJoin(group)}
-                            style={({ pressed }) => [s.joinButton, pressed && s.pressed]}
-                          >
-                            <UserPlus size={16} color="#FFFFFF" strokeWidth={2} />
-                            <Text style={s.joinButtonText}>Rejoindre</Text>
-                          </Pressable>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`Demander à rejoindre ${group.name}`}
+                              disabled={busyGroupId === group.id}
+                              onPress={() => handleRequestJoin(group)}
+                              style={({ pressed }) => [s.joinButton, pressed && s.pressed]}
+                            >
+                              <UserPlus size={16} color="#FFFFFF" strokeWidth={2} />
+                              <Text style={s.joinButtonText}>
+                                {busyGroupId === group.id ? 'Envoi…' : 'Rejoindre'}
+                              </Text>
+                            </Pressable>
+                          </View>
                         </View>
                       </View>
-                    </View>
                   ))}
                 </View>
               )}
@@ -778,32 +980,6 @@ function createGroupsStyles(c: ThemeColors, isDark: boolean) {
   },
   mainScroll: {
     paddingTop: 12,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 16,
-  },
-  titleBlock: {
-    flex: 1,
-  },
-  pageTitle: {
-    fontFamily: fonts.bold,
-    fontSize: 28,
-    color: c.text,
-    letterSpacing: -0.4,
-  },
-  pageSubtitle: {
-    fontFamily: fonts.body,
-    fontSize: 14,
-    color: c.muted,
-    marginTop: 2,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
   },
   iconButton: {
     width: controls.touchSize,
@@ -917,19 +1093,16 @@ function createGroupsStyles(c: ThemeColors, isDark: boolean) {
     flexDirection: 'row',
     alignItems: 'center',
     padding: 12,
-    backgroundColor: '#F9F8F5',
+    backgroundColor: isDark ? c.surfaceRaised : '#F9F8F5',
     borderRadius: 22,
     borderWidth: 1,
-    borderColor: '#E6E0D4',
+    borderColor: isDark ? c.moonlightBorder : '#E6E0D4',
     gap: 12,
   },
   groupAvatar: {
-    width: 58,
-    height: 58,
-    borderRadius: 10,
-    backgroundColor: '#1B293D',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: controls.photoOutline,
+    width: 56,
+    height: 56,
+    borderRadius: 14,
   },
   groupDetails: {
     flex: 1,
@@ -998,7 +1171,6 @@ function createGroupsStyles(c: ThemeColors, isDark: boolean) {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    marginTop: 4,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
@@ -1008,7 +1180,6 @@ function createGroupsStyles(c: ThemeColors, isDark: boolean) {
     fontSize: 12,
     color: c.amberText,
   },
-  // DISCOVER CARD
   discoverCard: {
     backgroundColor: c.surface,
     borderRadius: 20,
@@ -1023,7 +1194,7 @@ function createGroupsStyles(c: ThemeColors, isDark: boolean) {
   },
   discoverCover: {
     width: '100%',
-    height: 120,
+    height: 96,
   },
   discoverContent: {
     padding: 16,
@@ -1129,7 +1300,6 @@ function createGroupsStyles(c: ThemeColors, isDark: boolean) {
     fontSize: 14,
     color: '#FFFFFF',
   },
-  // CHAT STYLES
   chatHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1149,7 +1319,7 @@ function createGroupsStyles(c: ThemeColors, isDark: boolean) {
   chatHeaderAvatar: {
     width: 40,
     height: 40,
-    borderRadius: 14,
+    borderRadius: 12,
   },
   chatHeaderTexts: {
     flex: 1,
@@ -1171,7 +1341,7 @@ function createGroupsStyles(c: ThemeColors, isDark: boolean) {
   },
   infoCardDrawer: {
     padding: 16,
-    backgroundColor: '#FAF8F4',
+    backgroundColor: isDark ? c.surfaceRaised : '#FAF8F4',
     borderBottomWidth: 1,
     borderBottomColor: c.divider,
     gap: 8,
@@ -1235,22 +1405,6 @@ function createGroupsStyles(c: ThemeColors, isDark: boolean) {
     fontSize: 12,
     color: c.muted,
     textAlign: 'center',
-  },
-  dateDivider: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginVertical: 4,
-  },
-  dateDividerLine: {
-    flex: 1,
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: c.divider,
-  },
-  dateDividerText: {
-    fontFamily: fonts.medium,
-    fontSize: 11,
-    color: c.muted,
   },
   messageRow: {
     flexDirection: 'row',
@@ -1357,7 +1511,7 @@ function createGroupsStyles(c: ThemeColors, isDark: boolean) {
     marginBottom: 8,
   },
   emojiChip: {
-    backgroundColor: '#F0ECE1',
+    backgroundColor: isDark ? c.surfaceRaised : '#F0ECE1',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 12,
@@ -1376,7 +1530,7 @@ function createGroupsStyles(c: ThemeColors, isDark: boolean) {
     flex: 1,
     minHeight: 44,
     maxHeight: 100,
-    backgroundColor: '#F4F2EC',
+    backgroundColor: isDark ? c.surfaceRaised : '#F4F2EC',
     borderRadius: 22,
     paddingHorizontal: 16,
     paddingVertical: 10,

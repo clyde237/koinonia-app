@@ -1,10 +1,12 @@
 import Constants from 'expo-constants';
 import { getAccessToken } from './auth-client';
+import { AuthTokenError } from './auth-errors';
 
 const host = Constants.expoConfig?.hostUri?.split(':')[0] ?? 'localhost';
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? (__DEV__ ? `http://${host}:3000` : '')).replace(/\/$/, '');
 
 export type AccountProfile = {
+  displayName?: string; email?: string;
   phone: string; country: string; city: string; church: string; noChurch: boolean;
   interests: string[]; period: string; requestedGroups: string[];
   breakfastNotifications: boolean; communityNotifications: boolean;
@@ -29,7 +31,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     if (!response.ok) throw new AccountApiError(typeof data?.error === 'string' ? data.error : 'Le service est indisponible.', response.status);
     return data as T;
   } catch (error) {
-    if (error instanceof AccountApiError) throw error;
+    if (error instanceof AccountApiError || error instanceof AuthTokenError) throw error;
     throw new Error(error instanceof Error && error.message.includes('session') ? error.message : 'Impossible de joindre le service. Vérifiez votre connexion et que l’API est démarrée.');
   } finally { clearTimeout(timer); }
 }
