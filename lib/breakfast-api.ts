@@ -41,7 +41,8 @@ function decorateItem(item: CatalogueItem): BreakfastItem {
   const coverUrl = resolveMediaUrl(item.coverUrl);
   const imageUrl = item.format === 'text' ? coverUrl : thumbnailUrl;
   const image = imageUrl ? { uri: imageUrl } : undefined;
-  const readingImage = coverUrl ? { uri: coverUrl } : undefined;
+  const readingUrl = coverUrl ?? thumbnailUrl;
+  const readingImage = readingUrl ? { uri: readingUrl } : undefined;
   return {
     ...item,
     tags: Array.isArray(item.tags) ? item.tags : [],
@@ -55,6 +56,21 @@ function decorateItem(item: CatalogueItem): BreakfastItem {
   };
 }
 
+export function compareBreakfastItemsNewestFirst(a: BreakfastItem, b: BreakfastItem): number {
+  const dateDiff = (b.publishedOn ?? '').localeCompare(a.publishedOn ?? '');
+  if (dateDiff !== 0) return dateDiff;
+
+  const timeA = a.publishTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(a.publishTime) ? a.publishTime : '06:00';
+  const timeB = b.publishTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(b.publishTime) ? b.publishTime : '06:00';
+  if (timeA !== timeB) return timeB.localeCompare(timeA);
+
+  const stampA = Date.parse(a.updatedAt ?? '');
+  const stampB = Date.parse(b.updatedAt ?? '');
+  const safeA = Number.isFinite(stampA) ? stampA : 0;
+  const safeB = Number.isFinite(stampB) ? stampB : 0;
+  return safeB - safeA;
+}
+
 export function getBreakfastArchive(items: BreakfastItem[], featuredId?: string): BreakfastItem[] {
   return featuredId ? items.filter(item => item.id !== featuredId) : items;
 }
@@ -64,8 +80,12 @@ export function hasBreakfastVideo(item: BreakfastItem | undefined): boolean {
 }
 
 export function formatBreakfastShare(item: BreakfastItem): string {
-  return [`« ${item.title} »`, item.scriptureRef, item.summary, 'Koinonia · Méditation matinale quotidienne']
-    .filter(Boolean).join('\n\n');
+  const reference = item.scriptureRef?.trim();
+  const header = reference
+    ? `*Mon breakfast🥐 de ce matin⏰ ${reference}*`
+    : '*Mon breakfast🥐 de ce matin⏰*';
+  const body = item.summary?.trim() || item.text?.trim() || item.title?.trim() || '';
+  return body ? `${header}\n\n${body}` : header;
 }
 
 async function readCatalogueCache(): Promise<Catalogue> {
@@ -77,8 +97,12 @@ async function readCatalogueCache(): Promise<Catalogue> {
     if (!parsed || !Array.isArray(parsed.items)) return emptyBreakfastCatalogue;
     const items = parsed.items
       .filter(item => typeof item?.id === 'string' && typeof item?.title === 'string')
-      .map(decorateItem);
-    const daily = items.find(item => item.id === parsed.daily?.id) ?? items[0];
+      .map(decorateItem)
+      .sort(compareBreakfastItemsNewestFirst);
+    const cachedDaily = items.find(item => item.id === parsed.daily?.id);
+    const daily = cachedDaily && (!items[0] || compareBreakfastItemsNewestFirst(cachedDaily, items[0]) <= 0)
+      ? cachedDaily
+      : items[0];
     return { daily, items };
   } catch {
     return emptyBreakfastCatalogue;
@@ -108,6 +132,15 @@ async function withDownloads(catalogue: Catalogue): Promise<Catalogue> {
   return { daily: items.find(item => item.id === catalogue.daily?.id) ?? items[0], items };
 }
 
+// Plafond inférieur au max 32 bits de setTimeout (~24,8 jours) pour supporter les programmations sur 1 mois+.
+const MAX_REFRESH_TIMER_MS = 6 * 60 * 60 * 1000;
+let nextScheduledAtMs: number | undefined;
+
+export function getNextBreakfastRefreshDelayMs(now = Date.now()): number | undefined {
+  if (nextScheduledAtMs === undefined) return undefined;
+  return Math.min(Math.max(nextScheduledAtMs - now + 1000, 1000), MAX_REFRESH_TIMER_MS);
+}
+
 export async function loadBreakfastCatalogue(signal: AbortSignal): Promise<Catalogue> {
   const apiUrl = getApiUrl();
   if (apiUrl) {
@@ -117,15 +150,28 @@ export async function loadBreakfastCatalogue(signal: AbortSignal): Promise<Catal
         fetch(`${apiUrl}/api/breakfasts/today`, { signal, cache: 'no-store' }).catch(() => undefined),
       ]);
       if (!listRes.ok) throw new Error('Le catalogue est indisponible.');
+      const nextHeader = typeof listRes.headers?.get === 'function'
+        ? listRes.headers.get('x-next-breakfast-at')
+        : null;
+      const parsedNext = nextHeader ? Date.parse(nextHeader) : NaN;
+      nextScheduledAtMs = Number.isFinite(parsedNext) && parsedNext > Date.now()
+        ? parsedNext
+        : undefined;
       const rawItems = await listRes.json();
       if (!Array.isArray(rawItems)) throw new Error('Le catalogue reçu est invalide.');
       const items = rawItems.filter((item): item is CatalogueItem =>
         typeof item?.id === 'string' && typeof item?.title === 'string');
       const today = todayRes?.ok ? await todayRes.json().catch(() => undefined) : undefined;
-      const daily = items.find(item => item.id === today?.id) ?? items[0];
-      await saveCatalogueCache({ daily, items }, signal);
-      const catalogue = items.map(decorateItem);
-      return withDownloads({ daily: catalogue.find(item => item.id === daily?.id), items: catalogue });
+      const catalogue = items
+        .map(decorateItem)
+        .sort(compareBreakfastItemsNewestFirst);
+      const dailyCandidate = catalogue.find(item => item.id === today?.id);
+      const dailyItem = dailyCandidate && (!catalogue[0] || compareBreakfastItemsNewestFirst(dailyCandidate, catalogue[0]) <= 0)
+        ? dailyCandidate
+        : catalogue[0];
+      const rawDaily = items.find(item => item.id === dailyItem?.id) ?? items[0];
+      await saveCatalogueCache({ daily: rawDaily, items }, signal);
+      return withDownloads({ daily: dailyItem, items: catalogue });
     } catch {
       // En l’absence de réseau, seules les dernières publications synchronisées sont visibles.
     }

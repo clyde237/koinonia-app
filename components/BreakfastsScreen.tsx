@@ -5,6 +5,7 @@ import {
   Alert,
   BackHandler,
   Image,
+  type ImageStyle,
   Platform,
   Pressable,
   RefreshControl,
@@ -80,24 +81,56 @@ function FlameWatermark() {
 }
 
 function ReadingCover({ uri, style }: { uri: string; style?: StyleProp<ViewStyle> }) {
-  const [aspectRatio, setAspectRatio] = useState(16 / 9);
+  const [aspectRatio, setAspectRatio] = useState(16 / 10);
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setFailed(false);
+    Image.getSize(
+      uri,
+      (w, h) => {
+        if (active && w > 0 && h > 0) {
+          setAspectRatio(Math.min(2.2, Math.max(0.6, w / h)));
+        }
+      },
+      () => { /* Conserve le ratio par défaut si le préchargement des dimensions échoue. */ },
+    );
+    return () => { active = false; };
+  }, [uri]);
+
   if (failed) return null;
   return (
     <View style={[style, { aspectRatio }]}>
       <Image
         source={{ uri }}
         accessibilityLabel="Couverture du Breakfast"
-        resizeMode="contain"
+        resizeMode="cover"
         style={{ width: '100%', height: '100%' }}
         onError={() => setFailed(true)}
-        onLoad={({ nativeEvent: { source } }) => {
-          if (source.width > 0 && source.height > 0) {
-            setAspectRatio(Math.min(3, Math.max(0.6, source.width / source.height)));
+        onLoad={(event) => {
+          const native = event?.nativeEvent as { source?: { width?: number; height?: number }; width?: number; height?: number } | undefined;
+          const w = native?.source?.width ?? native?.width ?? 0;
+          const h = native?.source?.height ?? native?.height ?? 0;
+          if (w > 0 && h > 0) {
+            setAspectRatio(Math.min(2.2, Math.max(0.6, w / h)));
           }
         }}
       />
     </View>
+  );
+}
+
+function HeroCoverBackground({ uri, style }: { uri?: string; style: StyleProp<ImageStyle> }) {
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  if (!uri || failedUri === uri) return null;
+  return (
+    <Image
+      source={{ uri }}
+      resizeMode="cover"
+      style={style}
+      onError={() => setFailedUri(uri)}
+    />
   );
 }
 
@@ -383,7 +416,13 @@ export function BreakfastsScreen({
                 </View>
 
                 {/* Vignette d'illustration contenue et encadrée (sans aucun texte par-dessus) */}
-                {selectedBreakfast.coverUrl && <ReadingCover key={selectedBreakfast.coverUrl} uri={selectedBreakfast.coverUrl} style={s.readingVignette} />}
+                {(selectedBreakfast.coverUrl ?? selectedBreakfast.thumbnailUrl) && (
+                  <ReadingCover
+                    key={selectedBreakfast.coverUrl ?? selectedBreakfast.thumbnailUrl}
+                    uri={(selectedBreakfast.coverUrl ?? selectedBreakfast.thumbnailUrl)!}
+                    style={s.readingVignette}
+                  />
+                )}
 
                 <View style={s.detailContent}>
                   {/* Encart du verset style livre */}
@@ -572,21 +611,27 @@ export function BreakfastsScreen({
                   />
                 ) : (
                   <>
-                    {activeMode === 'read' && heroBreakfast.coverUrl && (
-                      <ReadingCover key={heroBreakfast.coverUrl} uri={heroBreakfast.coverUrl} />
-                    )}
-                    {activeMode === 'watch' && heroBreakfast.image && (
-                      <Image source={heroBreakfast.image} resizeMode="cover" style={[StyleSheet.absoluteFill, s.coverImage]} />
-                    )}
-                    {activeMode !== 'read' && <LinearGradient
+                    <HeroCoverBackground
+                      uri={
+                        activeMode === 'read'
+                          ? (heroBreakfast.coverUrl ?? heroBreakfast.thumbnailUrl)
+                          : (heroBreakfast.thumbnailUrl ?? heroBreakfast.coverUrl)
+                      }
+                      style={[StyleSheet.absoluteFill, s.coverImage]}
+                    />
+                    <LinearGradient
                       colors={['rgba(17,26,42,0.15)', 'rgba(13,27,29,0.5)', 'rgba(8,23,24,0.95)']}
                       locations={[0, 0.35, 1]}
                       style={[StyleSheet.absoluteFill, s.coverImage]}
-                    />}
-                    {activeMode !== 'read' && <FlameWatermark />}
+                    />
+                    <FlameWatermark />
                     <View style={s.heroContent}>
                       <View style={s.heroTopRow}>
-                        <View style={s.dailyBadge}><Text style={s.dailyBadgeText}>Breakfast du jour</Text></View>
+                        <View style={s.dailyBadge}>
+                          <Text style={s.dailyBadgeText}>
+                            {heroBreakfast.id === dailyBreakfast?.id ? 'Breakfast du jour' : 'Dernière publication'}
+                          </Text>
+                        </View>
                         <View style={s.heroDuration}>
                           <Clock3 size={15} color="#FFFFFF" strokeWidth={1.5} />
                           <Text style={s.heroDurationText}>{activeMode === 'watch' ? heroBreakfast.duration : heroBreakfast.readTime}</Text>
@@ -690,7 +735,14 @@ export function BreakfastsScreen({
                 >
                   {/* Miniature avec badge vidéo ou lecture */}
                   <View style={s.thumbnailWrapper}>
-                    <Image source={activeMode === 'read' ? item.readingImage : item.image} style={s.thumbnailImage} resizeMode="cover" />
+                    <HeroCoverBackground
+                      uri={
+                        activeMode === 'read'
+                          ? (item.coverUrl ?? item.thumbnailUrl)
+                          : (item.thumbnailUrl ?? item.coverUrl)
+                      }
+                      style={s.thumbnailImage}
+                    />
                     <LinearGradient
                       pointerEvents="none"
                       colors={['transparent', 'rgba(8,23,24,0.6)']}
@@ -1157,10 +1209,12 @@ function createBreakfastStyles(c: ThemeColors, isDark: boolean) {
     color: c.muted,
   },
   readingVignette: {
+    alignSelf: 'stretch',
+    maxHeight: 420,
     marginHorizontal: 20,
     borderRadius: 20,
     overflow: 'hidden',
-    backgroundColor: '#1B293D',
+    backgroundColor: isDark ? c.surfaceRaised : c.mint,
     marginBottom: 16,
     borderWidth: 1,
     borderColor: c.divider,

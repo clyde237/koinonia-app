@@ -13,11 +13,22 @@ import { BlurTargetView, BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
   ArrowLeft, Bell, BookOpen, CalendarDays, ChevronRight, CirclePlay,
-  Clock3, Home, MapPin, Moon, Settings, Share2, Sun, Users, X,
+  Clock3, HeartHandshake, Home, MapPin, Settings, Share2, Users, X,
 } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
-import { homeCommunities, homeImages, type Breakfast } from '../data/home';
+import type { Breakfast } from '../data/home';
 import type { BreakfastItem } from '../data/breakfasts';
+import {
+  formatEventLongDate,
+  formatEventShortDate,
+  loadEvents,
+  type MobileEventItem,
+} from '../lib/events-api';
+import {
+  loadCommunities,
+  resolveCommunityPalette,
+  type CommunityItem,
+} from '../lib/communities-api';
 import { DAILY_BIBLE_PASSAGE, type BiblePassage } from '../data/bible';
 import { loadBibleFontSize, saveBibleFontSize } from '../lib/bible-library';
 import {
@@ -30,6 +41,7 @@ import {
   emptyBreakfastCatalogue,
   breakfastLoadingLabel,
   formatBreakfastShare,
+  getNextBreakfastRefreshDelayMs,
   hasBreakfastVideo,
   loadBreakfastCatalogue,
 } from '../lib/breakfast-api';
@@ -48,6 +60,85 @@ import { NotificationsMenu } from './NotificationsMenu';
 import { FiligraneWatermark } from './FiligraneWatermark';
 import { INITIAL_NOTIFICATIONS, type AppNotification } from '../data/notifications';
 
+function CommunityAvatar({
+  group,
+  isDark,
+  style,
+}: {
+  group: CommunityItem;
+  isDark: boolean;
+  style: object;
+}) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const palette = resolveCommunityPalette(group.color);
+  const showPhoto = Boolean(group.photoUrl && failedUrl !== group.photoUrl);
+
+  if (showPhoto) {
+    return (
+      <View style={[style, { backgroundColor: isDark ? palette.darkBg : palette.lightBg, overflow: 'hidden' }]}>
+        <Image
+          source={{ uri: group.photoUrl }}
+          style={{ width: '100%', height: '100%' }}
+          resizeMode="cover"
+          onError={() => setFailedUrl(group.photoUrl ?? null)}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View style={[style, { backgroundColor: isDark ? palette.darkBg : palette.lightBg, alignItems: 'center', justifyContent: 'center' }]}>
+      <HeartHandshake size={22} color={palette.accent} strokeWidth={1.75} />
+    </View>
+  );
+}
+
+function EventPoster({
+  uri,
+  style,
+  isDark,
+  iconColor,
+  tintBg,
+  iconSize = 24,
+}: {
+  uri?: string;
+  style: object;
+  isDark: boolean;
+  iconColor: string;
+  tintBg: string;
+  iconSize?: number;
+}) {
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const showImage = Boolean(uri && failedUri !== uri);
+
+  if (showImage) {
+    return (
+      <View style={[style, { backgroundColor: tintBg, overflow: 'hidden' }]}>
+        <Image
+          source={{ uri }}
+          style={{ width: '100%', height: '100%' }}
+          resizeMode="cover"
+          onError={() => setFailedUri(uri ?? null)}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View
+      style={[
+        style,
+        {
+          backgroundColor: isDark ? tintBg : tintBg,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+      ]}
+    >
+      <CalendarDays size={iconSize} color={iconColor} strokeWidth={1.6} />
+    </View>
+  );
+}
 
 type Props = {
   readerId: string;
@@ -77,7 +168,9 @@ type Props = {
 type Sheet =
   | { kind: 'breakfast'; item: Breakfast; mode: 'read' | 'watch' }
   | { kind: 'community'; id: string }
-  | { kind: 'notifications' | 'profile' | 'breakfasts' | 'groups' | 'settings' | 'event' };
+  | { kind: 'event'; event: MobileEventItem }
+  | { kind: 'events' }
+  | { kind: 'notifications' | 'profile' | 'breakfasts' | 'groups' | 'settings' };
 
 const tabs = [
   { id: 'home', label: 'Accueil', icon: Home },
@@ -103,13 +196,15 @@ export function HomeScreen(props: Props) {
   const { isDark, colors: c, toggleTheme } = useTheme();
   const s = useMemo(() => createStyles(c, isDark), [c, isDark]);
 
-  function SectionTitle({ children, action, actionLabel }: { children: ReactNode; action: () => void; actionLabel: string }) {
+  function SectionTitle({ children, action, actionLabel }: { children: ReactNode; action?: () => void; actionLabel?: string }) {
     return (
       <View style={s.sectionHeading}>
         <Text accessibilityRole="header" style={s.sectionTitle}>{children}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel={actionLabel} onPress={action} style={({ pressed }) => [s.textAction, pressed && s.pressed]}>
-          <Text style={s.link}>Tout voir</Text>
-        </Pressable>
+        {action && actionLabel && (
+          <Pressable accessibilityRole="button" accessibilityLabel={actionLabel} onPress={action} style={({ pressed }) => [s.textAction, pressed && s.pressed]}>
+            <Text style={s.link}>Tout voir</Text>
+          </Pressable>
+        )}
       </View>
     );
   }
@@ -136,16 +231,69 @@ export function HomeScreen(props: Props) {
   const [downloadRequest, setDownloadRequest] = useState<DownloadRequest | null>(null);
   const [{ daily: fullDailyBreakfast, items: breakfasts }, setBreakfastCatalogue] = useState(emptyBreakfastCatalogue);
   const [breakfastLoading, setBreakfastLoading] = useState(true);
+  const [communities, setCommunities] = useState<CommunityItem[]>([]);
+  const [communitiesLoading, setCommunitiesLoading] = useState(true);
+  const [events, setEvents] = useState<MobileEventItem[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const breakfastRequest = useRef<AbortController | null>(null);
+  const communitiesRequest = useRef<AbortController | null>(null);
+  const eventsRequest = useRef<AbortController | null>(null);
+  const scheduleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const appActive = useRef(AppState.currentState === 'active');
+  const mountedRef = useRef(true);
   const playback = useBreakfastPlayer();
   const hasDailyVideo = hasBreakfastVideo(fullDailyBreakfast);
   const recentBreakfasts = fullDailyBreakfast
     ? breakfasts.filter(item => item.id !== fullDailyBreakfast.id).slice(0, 3)
     : [];
 
+  const syncCommunities = useCallback((isPull = false) => {
+    communitiesRequest.current?.abort();
+    const controller = new AbortController();
+    communitiesRequest.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    if (isPull) setRefreshing(true);
+    void loadCommunities(controller.signal)
+      .then(items => {
+        if (communitiesRequest.current === controller) setCommunities(items);
+      })
+      .finally(() => {
+        clearTimeout(timeout);
+        if (communitiesRequest.current === controller) {
+          communitiesRequest.current = null;
+          setCommunitiesLoading(false);
+          if (!breakfastRequest.current && !eventsRequest.current) setRefreshing(false);
+        }
+      });
+  }, []);
+
+  const syncEvents = useCallback((isPull = false) => {
+    eventsRequest.current?.abort();
+    const controller = new AbortController();
+    eventsRequest.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    if (isPull) setRefreshing(true);
+    void loadEvents(controller.signal)
+      .then(items => {
+        if (eventsRequest.current === controller) setEvents(items);
+      })
+      .finally(() => {
+        clearTimeout(timeout);
+        if (eventsRequest.current === controller) {
+          eventsRequest.current = null;
+          setEventsLoading(false);
+          if (!breakfastRequest.current && !communitiesRequest.current) setRefreshing(false);
+        }
+      });
+  }, []);
+
   const syncBreakfasts = useCallback((isPull = false) => {
     breakfastRequest.current?.abort();
+    if (scheduleTimer.current) {
+      clearTimeout(scheduleTimer.current);
+      scheduleTimer.current = null;
+    }
     const controller = new AbortController();
     breakfastRequest.current = controller;
     const timeout = setTimeout(() => controller.abort(), 12000);
@@ -159,24 +307,54 @@ export function HomeScreen(props: Props) {
         if (breakfastRequest.current === controller) {
           breakfastRequest.current = null;
           setBreakfastLoading(false);
-          setRefreshing(false);
+          if (!communitiesRequest.current && !eventsRequest.current) setRefreshing(false);
+          if (mountedRef.current && appActive.current) {
+            const nextDelay = getNextBreakfastRefreshDelayMs();
+            const waitMs = nextDelay !== undefined ? Math.min(nextDelay, 60_000) : 60_000;
+            scheduleTimer.current = setTimeout(() => {
+              syncBreakfasts(false);
+              syncCommunities(false);
+              syncEvents(false);
+            }, waitMs);
+          }
         }
       });
-  }, []);
+  }, [syncCommunities, syncEvents]);
 
   useBreakfastPush(props.breakfastNotifications, syncBreakfasts);
 
   useEffect(() => {
+    mountedRef.current = true;
+    appActive.current = AppState.currentState === 'active';
     syncBreakfasts();
+    syncCommunities();
+    syncEvents();
     const sub = AppState.addEventListener('change', state => {
-      if (state === 'active') syncBreakfasts();
+      appActive.current = state === 'active';
+      if (state === 'active') {
+        syncBreakfasts();
+        syncCommunities();
+        syncEvents();
+      } else if (scheduleTimer.current) {
+        clearTimeout(scheduleTimer.current);
+        scheduleTimer.current = null;
+      }
     });
     return () => {
+      mountedRef.current = false;
       breakfastRequest.current?.abort();
       breakfastRequest.current = null;
+      communitiesRequest.current?.abort();
+      communitiesRequest.current = null;
+      eventsRequest.current?.abort();
+      eventsRequest.current = null;
+      if (scheduleTimer.current) {
+        clearTimeout(scheduleTimer.current);
+        scheduleTimer.current = null;
+      }
       sub.remove();
     };
-  }, [syncBreakfasts]);
+  }, [syncBreakfasts, syncCommunities]);
 
   const feed = useRef<ComponentRef<typeof ScrollView>>(null);
   const blurTarget = useRef<ComponentRef<typeof View> | null>(null);
@@ -302,30 +480,42 @@ export function HomeScreen(props: Props) {
     setCurrentScreen('breakfasts');
   };
   const profile = sheet?.kind === 'profile' || sheet?.kind === 'settings';
-  const community = sheet?.kind === 'community' ? homeCommunities.find(group => group.id === sheet.id) : undefined;
+  const community = sheet?.kind === 'community' ? communities.find(group => group.id === sheet.id) : undefined;
+  const featuredEvent = events.find(event => event.featured) ?? events[0];
   const sheetTitle = !sheet ? '' : sheet.kind === 'breakfast' ? (sheet.mode === 'read' ? 'Votre méditation' : 'Regarder le Breakfast')
     : community ? community.name
-    : ({ notifications: 'Notifications', profile: 'Mon profil', breakfasts: 'Les Breakfasts', groups: 'Communautés', settings: 'Réglages', event: 'À la une' } as Record<string, string>)[sheet.kind];
+    : sheet.kind === 'event' ? sheet.event.title
+    : ({ notifications: 'Notifications', profile: 'Mon profil', breakfasts: 'Les Breakfasts', groups: 'Communautés', settings: 'Réglages', events: 'Prochains événements' } as Record<string, string>)[sheet.kind];
 
-  const communityRow = (group: typeof homeCommunities[number], index: number) => (
-    <Pressable
-      key={group.id}
-      accessibilityRole="button"
-      accessibilityLabel={`${group.name}${props.requestedGroups.includes(group.id) ? ', demande en attente' : ''}${group.readOnly ? ', lecture seule' : ''}`}
-      onPress={() => {
-        setSelectedGroupId(group.id);
-        setCurrentScreen('groups');
-      }}
-      style={({ pressed }) => [s.communityRow, index > 0 && s.rowDivider, pressed && s.pressed]}
-    >
-      <Image source={group.image} style={s.communityImage} />
-      <View style={s.grow}>
-        <Text style={s.communityName}>{group.name}</Text>
-        {props.requestedGroups.includes(group.id) && <Text style={s.pending}>Demande en attente</Text>}
-      </View>
-      {group.readOnly ? <View style={s.neutralBadge}><Text style={s.badgeText}>Lecture seule</Text></View> : <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />}
-    </Pressable>
-  );
+  const communityRow = (group: CommunityItem, index: number) => {
+    const isPending = group.myStatus === 'pending';
+    const isMember = group.myStatus === 'member';
+    return (
+      <Pressable
+        key={group.id}
+        accessibilityRole="button"
+        accessibilityLabel={`${group.name}${isPending ? ', demande en attente' : isMember ? ', membre' : ''}${group.readOnly ? ', lecture seule' : ''}`}
+        onPress={() => {
+          setSelectedGroupId(group.id);
+          setCurrentScreen('groups');
+        }}
+        style={({ pressed }) => [s.communityRow, index > 0 && s.rowDivider, pressed && s.pressed]}
+      >
+        <CommunityAvatar group={group} isDark={isDark} style={s.communityAvatar} />
+        <View style={s.grow}>
+          <Text style={s.communityName}>{group.name}</Text>
+          {isPending ? (
+            <Text style={s.pending}>Demande en attente</Text>
+          ) : isMember ? (
+            <Text style={[s.pending, { color: c.action }]}>Membre · {group.membersCount} membre(s)</Text>
+          ) : (
+            <Text style={s.badgeText}>{group.category} · {group.membersCount} membre(s)</Text>
+          )}
+        </View>
+        {group.readOnly ? <View style={s.neutralBadge}><Text style={s.badgeText}>Lecture seule</Text></View> : <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />}
+      </Pressable>
+    );
+  };
 
   return (
     <View style={s.root}>
@@ -340,7 +530,7 @@ export function HomeScreen(props: Props) {
               refreshControl={
                 <RefreshControl
                   refreshing={refreshing}
-                  onRefresh={() => { syncBreakfasts(true); }}
+                  onRefresh={() => { syncBreakfasts(true); syncCommunities(true); syncEvents(true); }}
                   tintColor={c.action}
                   colors={[c.action]}
                 />
@@ -378,7 +568,13 @@ export function HomeScreen(props: Props) {
                   />
                 ) : (
                   <>
-                    {fullDailyBreakfast.readingImage && <Image source={fullDailyBreakfast.readingImage} resizeMode="cover" style={[StyleSheet.absoluteFill, s.coverImage]} />}
+                    {(fullDailyBreakfast.readingImage ?? fullDailyBreakfast.image) && (
+                      <Image
+                        source={fullDailyBreakfast.readingImage ?? fullDailyBreakfast.image}
+                        resizeMode="cover"
+                        style={[StyleSheet.absoluteFill, s.coverImage]}
+                      />
+                    )}
                     <LinearGradient colors={['rgba(17,26,42,0.12)', 'rgba(13,27,29,0.45)', 'rgba(8,23,24,0.96)']} locations={[0, 0.3, 1]} style={[StyleSheet.absoluteFill, s.coverImage]} />
                     <FlameWatermark />
                     <View style={s.heroContent}>
@@ -483,19 +679,63 @@ export function HomeScreen(props: Props) {
             )}
 
             <View style={s.section}>
-              <SectionTitle actionLabel="Voir toutes les communautés" action={() => { setSelectedGroupId(undefined); setCurrentScreen('groups'); }}>Mes communautés</SectionTitle>
-              <View style={[s.communityCard, s.softShadow]}>{homeCommunities.map(communityRow)}</View>
+              <SectionTitle actionLabel="Voir toutes les communautés" action={() => { setSelectedGroupId(undefined); syncCommunities(false); setCurrentScreen('groups'); }}>Mes communautés</SectionTitle>
+              <View style={[s.communityCard, s.softShadow]}>
+                {communitiesLoading && !communities.length ? (
+                  <View style={s.communityRow}>
+                    <ActivityIndicator color={c.action} />
+                    <Text style={s.communityName}>Chargement des communautés…</Text>
+                  </View>
+                ) : communities.length ? (
+                  communities.map(communityRow)
+                ) : (
+                  <View style={s.communityRow}>
+                    <Users size={20} color={c.muted} strokeWidth={1.5} />
+                    <View style={s.grow}>
+                      <Text style={s.communityName}>Aucune communauté ouverte pour le moment</Text>
+                      <Text style={s.badgeText}>Tirez vers le bas pour actualiser.</Text>
+                    </View>
+                  </View>
+                )}
+              </View>
             </View>
 
-            <Pressable accessibilityRole="button" accessibilityLabel="Voir l’événement Veillée de prière, le 28 novembre à Douala" onPress={() => setSheet({ kind: 'event' })} style={({ pressed }) => [s.eventCard, s.softShadow, pressed && s.pressed]}>
-              <Image source={homeImages.candle} style={s.eventImage} resizeMode="cover" />
-              <View style={s.grow}>
-                <View style={s.eventBadge}><Text style={s.eventBadgeText}>À la une</Text></View>
-                <Text style={s.eventTitle}>Veillée de prière</Text>
-                <Text style={s.eventMeta}>28 nov. · Douala</Text>
+            {events.length > 0 && featuredEvent && (
+              <View style={s.section}>
+                <SectionTitle
+                  actionLabel={events.length > 1 ? `Voir tous (${events.length})` : undefined}
+                  action={() => setSheet({ kind: 'events' })}
+                >
+                  Événements
+                </SectionTitle>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Voir l’événement ${featuredEvent.title}, le ${formatEventShortDate(featuredEvent.eventDate)} à ${featuredEvent.location}`}
+                  onPress={() => setSheet({ kind: 'event', event: featuredEvent })}
+                  style={({ pressed }) => [s.eventCard, s.softShadow, { marginTop: 0 }, pressed && s.pressed]}
+                >
+                  <EventPoster
+                    uri={featuredEvent.imageUrl}
+                    style={s.eventImage}
+                    isDark={isDark}
+                    iconColor={c.amberText}
+                    tintBg={c.amberSurface}
+                  />
+                  <View style={s.grow}>
+                    <View style={s.eventBadge}>
+                      <Text style={s.eventBadgeText}>
+                        {featuredEvent.featured ? 'À la une' : 'Prochain événement'}
+                      </Text>
+                    </View>
+                    <Text style={s.eventTitle}>{featuredEvent.title}</Text>
+                    <Text style={s.eventMeta}>
+                      {formatEventShortDate(featuredEvent.eventDate)} · {featuredEvent.eventTime} · {featuredEvent.location}
+                    </Text>
+                  </View>
+                  <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />
+                </Pressable>
               </View>
-              <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />
-            </Pressable>
+            )}
 
             <View style={s.library} accessible accessibilityLabel="Bibliothèque, à venir">
               <BookOpen size={25} color={c.text} strokeWidth={1.5} />
@@ -523,6 +763,11 @@ export function HomeScreen(props: Props) {
           />
         ) : currentScreen === 'groups' ? (
           <GroupsScreen
+            communities={communities}
+            loading={communitiesLoading}
+            refreshing={refreshing}
+            onRefresh={() => { syncCommunities(true); }}
+            onUpdateCommunities={setCommunities}
             onBack={() => setCurrentScreen('home')}
             onOpenProfile={() => setCurrentScreen('settings')}
             onOpenNotifications={() => setIsNotifMenuOpen(true)}
@@ -581,6 +826,8 @@ export function HomeScreen(props: Props) {
         onSelectTab={tab => {
           if (tab === 'home') {
             syncBreakfasts(false);
+            syncCommunities(false);
+            syncEvents(false);
             if (currentScreen === 'home') {
               feed.current?.scrollTo({ y: 0, animated: false });
             } else {
@@ -589,9 +836,10 @@ export function HomeScreen(props: Props) {
           } else if (tab === 'breakfasts') {
             syncBreakfasts(false);
             setSelectedBreakfastId(undefined);
-            setBreakfastInitialTab('watch');
+            setBreakfastInitialTab(fullDailyBreakfast && !hasDailyVideo ? 'read' : 'watch');
             setCurrentScreen('breakfasts');
           } else if (tab === 'groups') {
+            syncCommunities(false);
             setSelectedGroupId(undefined);
             setCurrentScreen('groups');
           } else if (tab === 'bible') {
@@ -622,6 +870,7 @@ export function HomeScreen(props: Props) {
             <View style={s.sheetHandle} />
             <View style={s.sheetHeader}>
               {sheet?.kind === 'breakfast' && <Pressable accessibilityRole="button" accessibilityLabel="Retour aux Breakfasts" onPress={() => setSheet({ kind: 'breakfasts' })} style={s.iconButton}><ArrowLeft size={22} color={c.text} /></Pressable>}
+              {sheet?.kind === 'event' && events.length > 1 && <Pressable accessibilityRole="button" accessibilityLabel="Retour aux événements" onPress={() => setSheet({ kind: 'events' })} style={s.iconButton}><ArrowLeft size={22} color={c.text} /></Pressable>}
               <Text accessibilityRole="header" style={[s.sectionTitle, s.grow]}>{sheetTitle}</Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Fermer" onPress={() => setSheet(null)} style={s.iconButton}><X size={22} color={c.text} strokeWidth={1.5} /></Pressable>
             </View>
@@ -637,20 +886,65 @@ export function HomeScreen(props: Props) {
                 <Text style={s.detailMeta}>Méditation de démonstration</Text>
               </>}
               {sheet?.kind === 'breakfasts' && [...(fullDailyBreakfast ? [fullDailyBreakfast] : []), ...recentBreakfasts].map(item => <Pressable key={item.id} accessibilityRole="button" onPress={() => openBreakfast(item, hasBreakfastVideo(item) ? 'watch' : 'read')} style={({ pressed }) => [s.previewRow, pressed && s.pressed]}><Image source={item.image} style={s.communityImage} /><View style={s.grow}><Text style={s.communityName}>{item.title}</Text><Text style={s.detailMeta}>{item.duration} · {hasBreakfastVideo(item) ? 'Vidéo' : 'Lecture'}</Text></View><ChevronRight size={20} color={c.action} /></Pressable>)}
-              {sheet?.kind === 'groups' && <><Text style={s.detailBody}>Retrouvez les communautés découvertes pendant votre accueil.</Text>{homeCommunities.map(communityRow)}</>}
+              {sheet?.kind === 'groups' && <><Text style={s.detailBody}>Retrouvez les communautés Koinonia.</Text>{communities.map(communityRow)}</>}
               {community && <>
-                <Image source={community.image} style={s.detailImage} />
                 <Text style={s.detailBody}>{community.description}</Text>
-                <Text style={s.detailBody}>{props.requestedGroups.includes(community.id) ? 'Votre choix est conservé dans cet aperçu. La demande d’adhésion sera envoyée lorsque le service de communautés sera connecté.' : 'Vous pourrez demander à rejoindre cette communauté lorsque le service sera disponible.'}</Text>
-                {community.readOnly && <View style={s.infoPanel}><Text style={s.detailBody}>Lecture seule : seuls les administrateurs peuvent publier.</Text></View>}
+                <Text style={s.detailBody}>
+                  {community.myStatus === 'member'
+                    ? 'Vous êtes membre de cette communauté.'
+                    : community.myStatus === 'pending'
+                      ? 'Votre demande d’adhésion est en cours de validation par les responsables.'
+                      : 'Demandez à rejoindre cette communauté depuis l’onglet Groupes.'}
+                </Text>
+                {community.readOnly && <View style={s.infoPanel}><Text style={s.detailBody}>Lecture seule : seuls les responsables ou animateurs peuvent publier.</Text></View>}
               </>}
+              {sheet?.kind === 'events' && (
+                events.length ? events.map(event => (
+                  <Pressable
+                    key={event.id}
+                    accessibilityRole="button"
+                    onPress={() => setSheet({ kind: 'event', event })}
+                    style={({ pressed }) => [s.previewRow, pressed && s.pressed]}
+                  >
+                    <EventPoster
+                      uri={event.imageUrl}
+                      style={s.eventImage}
+                      isDark={isDark}
+                      iconColor={c.amberText}
+                      tintBg={c.amberSurface}
+                    />
+                    <View style={s.grow}>
+                      {event.featured && <View style={s.eventBadge}><Text style={s.eventBadgeText}>À la une</Text></View>}
+                      <Text style={s.eventTitle}>{event.title}</Text>
+                      <Text style={s.eventMeta}>{formatEventShortDate(event.eventDate)} · {event.eventTime} · {event.location}</Text>
+                    </View>
+                    <ChevronRight size={20} color={c.action} />
+                  </Pressable>
+                )) : (
+                  <View style={s.empty}>
+                    <CalendarDays size={32} color={c.action} strokeWidth={1.5} />
+                    <Text style={s.detailTitle}>Aucun événement à venir</Text>
+                    <Text style={s.detailBody}>Les prochains rendez-vous Koinonia apparaîtront ici dès leur publication.</Text>
+                  </View>
+                )
+              )}
               {sheet?.kind === 'event' && <>
-                <Image source={homeImages.candle} style={s.detailImage} />
-                <Text style={s.detailTitle}>Veillée de prière</Text>
-                <View style={s.infoLine}><CalendarDays size={20} color={c.action} /><Text style={s.detailBody}>28 novembre</Text></View>
-                <View style={s.infoLine}><MapPin size={20} color={c.action} /><Text style={s.detailBody}>Douala</Text></View>
-                <Text style={s.detailBody}>Un temps de prière, de partage et de communion.</Text>
-                <Text style={s.detailMeta}>Événement de démonstration · Horaires et lieu précis à confirmer.</Text>
+                {sheet.event.imageUrl && (
+                  <EventPoster
+                    uri={sheet.event.imageUrl}
+                    style={s.detailImage}
+                    isDark={isDark}
+                    iconColor={c.amberText}
+                    tintBg={c.amberSurface}
+                    iconSize={36}
+                  />
+                )}
+                {sheet.event.featured && <View style={s.eventBadge}><Text style={s.eventBadgeText}>À la une</Text></View>}
+                <Text style={s.detailTitle}>{sheet.event.title}</Text>
+                <View style={s.infoLine}><CalendarDays size={20} color={c.action} /><Text style={s.detailBody}>{formatEventLongDate(sheet.event.eventDate)}</Text></View>
+                <View style={s.infoLine}><Clock3 size={20} color={c.action} /><Text style={s.detailBody}>{sheet.event.eventTime} · Douala</Text></View>
+                <View style={s.infoLine}><MapPin size={20} color={c.action} /><Text style={s.detailBody}>{sheet.event.location}</Text></View>
+                <Text style={s.detailBody}>{sheet.event.description}</Text>
               </>}
               {sheet?.kind === 'notifications' && <View style={s.empty}><Bell size={32} color={c.action} strokeWidth={1.5} /><Text style={s.detailTitle}>Un moment de calme</Text><Text style={s.detailBody}>Vous n’avez aucune notification pour le moment.</Text></View>}
               {profile && <>
@@ -733,6 +1027,7 @@ function createStyles(c: ThemeColors, isDark: boolean) {
   communityRow: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
   rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.divider },
   communityImage: { width: 62, height: 48, borderRadius: 12, backgroundColor: c.mint, borderWidth: StyleSheet.hairlineWidth, borderColor: controls.photoOutline },
+  communityAvatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: c.mint, borderWidth: StyleSheet.hairlineWidth, borderColor: controls.photoOutline, overflow: 'hidden' },
   communityName: { fontFamily: fonts.heading, fontSize: 13, lineHeight: 19, color: c.text },
   pending: { fontFamily: fonts.medium, color: isDark ? '#F7CA73' : '#855C08', fontSize: 10, lineHeight: 16, marginTop: 3 },
   neutralBadge: { backgroundColor: isDark ? c.surfaceRaised : '#F0EFEB', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 6, maxWidth: 90 },

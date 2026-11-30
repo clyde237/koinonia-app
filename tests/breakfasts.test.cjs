@@ -17,7 +17,7 @@ require.extensions['.jpg'] = (loadedModule, file) => { loadedModule.exports = fi
 require.extensions['.png'] = (loadedModule, file) => { loadedModule.exports = file; };
 
 const Module = require('node:module');
-const { downloadBreakfast, getDownloadedBreakfastUri, loadBreakfastCatalogue } = require('../lib/breakfast-api.ts');
+const { downloadBreakfast, getDownloadedBreakfastUri, getNextBreakfastRefreshDelayMs, loadBreakfastCatalogue } = require('../lib/breakfast-api.ts');
 const { createBreakfastPlayback } = require('../lib/breakfast-playback.ts');
 const fixture = {
   id: 'peace', title: 'Une méditation publiée', format: 'both', tags: [],
@@ -491,4 +491,122 @@ test('cancelling the folder picker skips the download and a gallery failure can 
   assert.equal(copied.length, 1);
   assert.equal(requests.length, 1);
   assert.equal(gallery.length, 1);
+});
+
+test('scheduled Breakfast refresh timer reads X-Next-Breakfast-At and clamps 1-month delays safely', async t => {
+  mockDownloads(t);
+  const soon = new Date(Date.now() + 5000).toISOString();
+  t.mock.method(globalThis, 'fetch', async url => new Response(
+    JSON.stringify(url.endsWith('/today') ? null : []),
+    {
+      status: url.endsWith('/today') ? 404 : 200,
+      headers: url.endsWith('/today') ? {} : { 'X-Next-Breakfast-At': soon },
+    },
+  ));
+  await loadBreakfastCatalogue(new AbortController().signal);
+  const nearDelay = getNextBreakfastRefreshDelayMs();
+  assert.ok(nearDelay !== undefined && nearDelay >= 1000 && nearDelay <= 7000);
+
+  const nextMonth = new Date(Date.now() + 32 * 24 * 60 * 60 * 1000).toISOString();
+  t.mock.method(globalThis, 'fetch', async url => new Response(
+    JSON.stringify(url.endsWith('/today') ? null : []),
+    {
+      status: url.endsWith('/today') ? 404 : 200,
+      headers: url.endsWith('/today') ? {} : { 'X-Next-Breakfast-At': nextMonth },
+    },
+  ));
+  await loadBreakfastCatalogue(new AbortController().signal);
+  const monthDelay = getNextBreakfastRefreshDelayMs();
+  assert.equal(monthDelay, 6 * 60 * 60 * 1000);
+});
+
+test('when two Breakfasts share the same day, mobile selects the most recent time (08:45 over 08:40)', async t => {
+  mockDownloads(t);
+  const earlier = {
+    ...fixture,
+    id: 'breakfast-0840',
+    title: 'Méditation 08h40',
+    publishedOn: '2026-11-30',
+    publishTime: '08:40',
+    updatedAt: '2026-11-30T07:40:00Z',
+  };
+  const later = {
+    ...fixture,
+    id: 'breakfast-0845',
+    title: 'Méditation 08h45',
+    format: 'text',
+    videoUrl: undefined,
+    publishedOn: '2026-11-30',
+    publishTime: '08:45',
+    updatedAt: '2026-11-30T07:45:00Z',
+  };
+  serveCatalogue(t, [earlier, later], earlier);
+  const { daily, items } = await loadBreakfastCatalogue(new AbortController().signal);
+  assert.equal(daily.id, 'breakfast-0845');
+  assert.deepEqual(items.map(item => item.id), ['breakfast-0845', 'breakfast-0840']);
+
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  const offline = await loadBreakfastCatalogue(new AbortController().signal);
+  assert.equal(offline.daily.id, 'breakfast-0845');
+});
+
+test('coverUrl published from admin populates readingImage and image across formats, with thumbnail fallback', async t => {
+  mockDownloads(t);
+  const textWithCover = {
+    ...fixture,
+    id: 'lecture-cover',
+    format: 'text',
+    coverUrl: 'http://localhost:3000/api/breakfasts/lecture-cover/media/cover?v=123',
+    videoUrl: undefined,
+  };
+  const bothWithCover = {
+    ...fixture,
+    id: 'both-cover',
+    format: 'both',
+    coverUrl: 'http://localhost:3000/api/breakfasts/both-cover/media/cover?v=456',
+    thumbnailUrl: 'http://localhost:3000/api/breakfasts/both-cover/media/thumbnail?v=456',
+    videoUrl: 'http://localhost:3000/api/breakfasts/both-cover/media/video',
+  };
+  const bothWithoutCover = {
+    ...fixture,
+    id: 'both-thumb-only',
+    format: 'both',
+    thumbnailUrl: 'http://localhost:3000/api/breakfasts/both-thumb-only/media/thumbnail?v=789',
+    videoUrl: 'http://localhost:3000/api/breakfasts/both-thumb-only/media/video',
+  };
+
+  process.env.EXPO_PUBLIC_API_URL = 'https://api.koinonia.test';
+  serveCatalogue(t, [textWithCover, bothWithCover, bothWithoutCover]);
+  const { items } = await loadBreakfastCatalogue(new AbortController().signal);
+
+  assert.equal(items[0].coverUrl, 'https://api.koinonia.test/api/breakfasts/lecture-cover/media/cover?v=123');
+  assert.deepEqual(items[0].readingImage, { uri: items[0].coverUrl });
+  assert.deepEqual(items[0].image, { uri: items[0].coverUrl });
+
+  assert.equal(items[1].coverUrl, 'https://api.koinonia.test/api/breakfasts/both-cover/media/cover?v=456');
+  assert.deepEqual(items[1].readingImage, { uri: items[1].coverUrl });
+  assert.deepEqual(items[1].image, { uri: items[1].thumbnailUrl });
+
+  assert.deepEqual(items[2].readingImage, { uri: items[2].thumbnailUrl });
+});
+
+test('formatBreakfastShare uses the requested WhatsApp header and summary format', () => {
+  const { formatBreakfastShare } = require('../lib/breakfast-api.ts');
+  const message = formatBreakfastShare({
+    ...fixture,
+    scriptureRef: '2Samuel 16',
+    summary: 'Tes difficultés sont très souvent l’opportunité pour plusieurs hypocrites de gagner ta confiance par la ruse et de te rendre redevable à leur endroit.',
+  });
+  assert.equal(
+    message,
+    '*Mon breakfast🥐 de ce matin⏰ 2Samuel 16*\n\nTes difficultés sont très souvent l’opportunité pour plusieurs hypocrites de gagner ta confiance par la ruse et de te rendre redevable à leur endroit.',
+  );
+
+  const withoutRef = formatBreakfastShare({
+    ...fixture,
+    scriptureRef: '',
+    summary: '',
+    text: 'Texte complet de la méditation.',
+  });
+  assert.equal(withoutRef, '*Mon breakfast🥐 de ce matin⏰*\n\nTexte complet de la méditation.');
 });

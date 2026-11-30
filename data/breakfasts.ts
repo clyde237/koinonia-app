@@ -19,6 +19,8 @@ export type BreakfastItem = {
   prayer: string;
   videoDurationSeconds: number;
   publishedOn?: string;
+  publishTime?: string;
+  updatedAt?: string;
   thumbnailUrl?: string;
   coverUrl?: string;
   videoUrl?: string;
