@@ -10,6 +10,7 @@ import { breakfastLoadingLabel, getDownloadedBreakfastUri } from '../lib/breakfa
 import { createBreakfastPlayback } from '../lib/breakfast-playback';
 import { progressPercent, seekTimeFromLocation, stepSeekTime } from '../lib/breakfast-seek';
 import type { BreakfastItem } from '../data/breakfasts';
+import { BreakfastDefaultBackdrop } from './BreakfastDefaultBackdrop';
 import { BreakfastIconAction } from './BreakfastCardActions';
 
 export function useBreakfastPlayer() {
@@ -105,9 +106,12 @@ export function BreakfastVideoPlayer({ breakfast, playback: { player, load }, on
     load({ id, uri }, true).catch(() => setFailed(true)).finally(() => setLoadingSource(false));
   };
 
+  const posterSource = breakfast.readingImage ?? breakfast.image;
+
   return (
     <View style={s.frame}>
-      {breakfast.image && <Image source={breakfast.image} resizeMode="cover" style={[StyleSheet.absoluteFill, s.poster]} />}
+      <BreakfastDefaultBackdrop />
+      {posterSource && <Image source={posterSource} resizeMode="cover" style={[StyleSheet.absoluteFill, s.poster]} />}
       {uri && (
         <VideoView
           player={player}
