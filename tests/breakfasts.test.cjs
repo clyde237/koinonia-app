@@ -633,3 +633,19 @@ test('breakfast seek bar helpers compute, clamp, and step playback positions acc
   assert.equal(stepSeekTime(595, 10, 600), 600);
   assert.equal(stepSeekTime(4, -10, 600), 0);
 });
+
+test('app.json configures Koinonia splash screen and BreakfastDefaultBackdrop switches logo by theme', () => {
+  const appJson = JSON.parse(fs.readFileSync(path.join(__dirname, '../app.json'), 'utf8'));
+  assert.equal(appJson.expo.splash?.backgroundColor, '#F7F5F0');
+  assert.equal(appJson.expo.splash?.image, './assets/splash-icon.png');
+  assert.equal(appJson.expo.android?.adaptiveIcon?.backgroundColor, '#FFFFFF');
+  assert.ok(fs.existsSync(path.join(__dirname, '../assets/splash-icon.png')));
+  assert.ok(fs.existsSync(path.join(__dirname, '../assets/logo-koinonia1.png')));
+  assert.ok(fs.existsSync(path.join(__dirname, '../assets/logo-koinonia_w1.png')));
+
+  const backdropSrc = fs.readFileSync(path.join(__dirname, '../components/BreakfastDefaultBackdrop.tsx'), 'utf8');
+  assert.match(backdropSrc, /logo-koinonia1\.png/);
+  assert.match(backdropSrc, /logo-koinonia_w1\.png/);
+  assert.match(backdropSrc, /#FFFFFF/);
+  assert.match(backdropSrc, /#101D28/);
+});

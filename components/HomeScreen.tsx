@@ -47,6 +47,7 @@ import {
 } from '../lib/breakfast-api';
 import { BreakfastVideoPlayer, useBreakfastPlayer } from './BreakfastVideoPlayer';
 import { BreakfastCardActions } from './BreakfastCardActions';
+import { BreakfastDefaultBackdrop } from './BreakfastDefaultBackdrop';
 import { DownloadModal, type DownloadRequest } from './DownloadModal';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
@@ -594,7 +595,8 @@ export function HomeScreen(props: Props) {
                 )
               ) : (
                 <>
-                  <LinearGradient colors={['rgba(17,26,42,0.35)', 'rgba(13,27,29,0.72)', 'rgba(8,23,24,0.96)']} locations={[0, 0.4, 1]} style={[StyleSheet.absoluteFill, s.coverImage]} />
+                  <BreakfastDefaultBackdrop />
+                  <LinearGradient colors={['rgba(17,26,42,0.04)', 'rgba(13,27,29,0.34)', 'rgba(8,23,24,0.82)']} locations={[0, 0.48, 1]} style={[StyleSheet.absoluteFill, s.coverImage]} />
                   <FlameWatermark />
                   <View style={s.heroContent}>
                     <View style={s.dailyBadge}><Text style={s.dailyBadgeText}>Breakfast du jour</Text></View>
