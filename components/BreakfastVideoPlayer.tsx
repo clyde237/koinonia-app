@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Image, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useEvent } from 'expo';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -8,6 +8,7 @@ import { BookOpen, Download, Pause, Play, RotateCcw, Share2, Volume2, VolumeX } 
 import { fonts } from '../lib/theme';
 import { breakfastLoadingLabel, getDownloadedBreakfastUri } from '../lib/breakfast-api';
 import { createBreakfastPlayback } from '../lib/breakfast-playback';
+import { progressPercent, seekTimeFromLocation, stepSeekTime } from '../lib/breakfast-seek';
 import type { BreakfastItem } from '../data/breakfasts';
 import { BreakfastIconAction } from './BreakfastCardActions';
 
@@ -42,16 +43,55 @@ export function BreakfastVideoPlayer({ breakfast, playback: { player, load }, on
   const time = useEvent(player, 'timeUpdate')?.currentTime ?? player.currentTime;
   const [failed, setFailed] = useState(false);
   const [loadingSource, setLoadingSource] = useState(true);
+  const [seekingTime, setSeekingTime] = useState<number | null>(null);
   const duration = player.duration;
-  const progress = duration > 0 ? Math.min(100, (time / duration) * 100) : 0;
+  const displayTime = seekingTime ?? time;
+  const progress = progressPercent(displayTime, duration);
   const loading = loadingSource || status === 'loading' || status === 'idle';
   const hasError = failed || (!loadingSource && status === 'error');
+
+  const durationRef = useRef(duration);
+  durationRef.current = duration;
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
+  const trackWidthRef = useRef(0);
+  const grantXRef = useRef(0);
+
+  const seekResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => durationRef.current > 0 && !loadingRef.current,
+        onMoveShouldSetPanResponder: () => durationRef.current > 0 && !loadingRef.current,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: event => {
+          grantXRef.current = event.nativeEvent.locationX;
+          setSeekingTime(seekTimeFromLocation(grantXRef.current, trackWidthRef.current, durationRef.current));
+        },
+        onPanResponderMove: (_event, gestureState) => {
+          const x = grantXRef.current + gestureState.dx;
+          setSeekingTime(seekTimeFromLocation(x, trackWidthRef.current, durationRef.current));
+        },
+        onPanResponderRelease: (_event, gestureState) => {
+          const x = grantXRef.current + gestureState.dx;
+          const target = seekTimeFromLocation(x, trackWidthRef.current, durationRef.current);
+          if (durationRef.current > 0) {
+            player.currentTime = target;
+          }
+          setSeekingTime(null);
+        },
+        onPanResponderTerminate: () => {
+          setSeekingTime(null);
+        },
+      }),
+    [player],
+  );
 
   useEffect(() => {
     if (!uri) return;
     let active = true;
     setLoadingSource(true);
     setFailed(false);
+    setSeekingTime(null);
     load({ id, uri })
       .catch(() => { if (active) setFailed(true); })
       .finally(() => { if (active) setLoadingSource(false); });
@@ -121,7 +161,7 @@ export function BreakfastVideoPlayer({ breakfast, playback: { player, load }, on
       {uri && !hasError && (
         <View style={s.controls}>
           <View style={s.controlsRow}>
-            <Text style={s.time}>{formatTime(time)}{duration > 0 ? ` / ${formatTime(duration)}` : ''}</Text>
+            <Text style={s.time}>{formatTime(displayTime)}{duration > 0 ? ` / ${formatTime(duration)}` : ''}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel={muted ? 'Activer le son' : 'Couper le son'} onPress={() => { player.muted = !player.muted; }} style={s.control}>
               {muted ? <VolumeX size={20} color="white" /> : <Volume2 size={20} color="white" />}
             </Pressable>
@@ -129,7 +169,42 @@ export function BreakfastVideoPlayer({ breakfast, playback: { player, load }, on
               <RotateCcw size={19} color="white" />
             </Pressable>
           </View>
-          <View style={s.track}><View style={[s.fill, { width: `${progress}%` }]} /></View>
+          <View
+            accessible
+            accessibilityRole="adjustable"
+            accessibilityLabel="Barre de progression de la lecture"
+            accessibilityValue={{
+              min: 0,
+              max: Math.max(0, Math.round(duration)),
+              now: Math.round(displayTime),
+              text: formatTime(displayTime),
+            }}
+            accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+            onAccessibilityAction={event => {
+              if (duration <= 0 || loading) return;
+              const delta = event.nativeEvent.actionName === 'increment' ? 10 : -10;
+              player.currentTime = stepSeekTime(player.currentTime, delta, duration);
+            }}
+            onLayout={event => {
+              trackWidthRef.current = event.nativeEvent.layout.width;
+            }}
+            style={s.seekHitArea}
+            {...seekResponder.panHandlers}
+          >
+            <View style={s.track}>
+              <View style={[s.fill, { width: `${progress}%` }]} />
+            </View>
+            {duration > 0 && (
+              <View
+                pointerEvents="none"
+                style={[
+                  s.thumb,
+                  seekingTime !== null && s.thumbActive,
+                  { left: `${progress}%` },
+                ]}
+              />
+            )}
+          </View>
         </View>
       )}
     </View>
@@ -158,10 +233,22 @@ const s = StyleSheet.create({
   message: { color: 'white', fontFamily: fonts.heading, fontSize: 13 },
   retry: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   retryLabel: { color: '#54DDD0', fontFamily: fonts.heading, fontSize: 13 },
-  controls: { position: 'absolute', bottom: 12, left: 14, right: 14 },
+  controls: { position: 'absolute', bottom: 4, left: 14, right: 14, zIndex: 2 },
   controlsRow: { flexDirection: 'row', alignItems: 'center' },
   control: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   time: { flex: 1, color: 'white', fontFamily: fonts.medium, fontSize: 12, fontVariant: ['tabular-nums'] },
+  seekHitArea: { height: 28, justifyContent: 'center', position: 'relative' },
   track: { height: 4, borderRadius: 2, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.42)' },
   fill: { height: '100%', backgroundColor: '#54DDD0' },
+  thumb: {
+    position: 'absolute',
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    marginLeft: -7,
+    backgroundColor: '#54DDD0',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+  },
+  thumbActive: { transform: [{ scale: 1.25 }] },
 });

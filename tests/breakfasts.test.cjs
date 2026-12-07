@@ -610,3 +610,26 @@ test('formatBreakfastShare uses the requested WhatsApp header and summary format
   });
   assert.equal(withoutRef, '*Mon breakfast🥐 de ce matin⏰*\n\nTexte complet de la méditation.');
 });
+
+test('breakfast seek bar helpers compute, clamp, and step playback positions accurately', () => {
+  const {
+    clampSeekTime,
+    progressPercent,
+    seekTimeFromLocation,
+    stepSeekTime,
+  } = require('../lib/breakfast-seek.ts');
+
+  // Retour de 5:00 (300s) vers 4:20 (260s) sur un enseignement de 10:00 (600s)
+  assert.equal(Math.round(seekTimeFromLocation(130, 300, 600)), 260);
+  assert.equal(progressPercent(260, 600).toFixed(2), '43.33');
+  assert.equal(stepSeekTime(300, -40, 600), 260);
+
+  // Cas limites et valeurs invalides
+  assert.equal(seekTimeFromLocation(-25, 300, 600), 0);
+  assert.equal(seekTimeFromLocation(450, 300, 600), 600);
+  assert.equal(seekTimeFromLocation(100, 0, 600), 0);
+  assert.equal(seekTimeFromLocation(100, 300, 0), 0);
+  assert.equal(clampSeekTime(Number.NaN, 600), 0);
+  assert.equal(stepSeekTime(595, 10, 600), 600);
+  assert.equal(stepSeekTime(4, -10, 600), 0);
+});
