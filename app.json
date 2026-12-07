@@ -42,7 +42,7 @@
         "expo-notifications",
         {
           "sounds": ["./assets/breakfast_generique.wav"],
-          "defaultChannel": "breakfast-publications-v1"
+          "defaultChannel": "breakfast-publications-v2"
         }
       ],
       [

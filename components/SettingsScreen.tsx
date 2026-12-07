@@ -46,6 +46,7 @@ import Svg, { Path } from 'react-native-svg';
 import { FontSizeMode, BIBLE_FONT_SIZES } from './BibleScreen';
 import { AppHeader } from './AppHeader';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
+import type { PushRegistrationState } from '../lib/breakfast-push-state';
 import { useTheme } from '../lib/ThemeContext';
 import { FiligraneWatermark } from './FiligraneWatermark';
 
@@ -63,6 +64,8 @@ export type SettingsScreenProps = {
   emailVerified: boolean;
   breakfastNotifications: boolean;
   onBreakfastNotificationsChange: (enabled: boolean) => void;
+  pushStatus?: PushRegistrationState;
+  onTestBreakfastAlarm?: () => Promise<{ ok: boolean; message: string }>;
   communityNotifications: boolean;
   busy: boolean;
   accountError: string;
@@ -92,6 +95,8 @@ export function SettingsScreen({
   emailVerified,
   breakfastNotifications: breakfastNotifs,
   onBreakfastNotificationsChange,
+  pushStatus,
+  onTestBreakfastAlarm,
   communityNotifications: initialCommunityNotifs,
   busy,
   accountError,
@@ -117,6 +122,22 @@ export function SettingsScreen({
   const [communityNotifs, setCommunityNotifs] = useState(initialCommunityNotifs);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [offlineSync, setOfflineSync] = useState(true);
+  const [testingAlarm, setTestingAlarm] = useState(false);
+  const [alarmFeedback, setAlarmFeedback] = useState<string | null>(null);
+
+  const handleTestAlarm = async () => {
+    if (!onTestBreakfastAlarm || testingAlarm) return;
+    setTestingAlarm(true);
+    try {
+      const result = await onTestBreakfastAlarm();
+      setAlarmFeedback(result.message);
+      if (!result.ok) {
+        Alert.alert('Test d’alarme Breakfast', result.message);
+      }
+    } finally {
+      setTestingAlarm(false);
+    }
+  };
 
   // Bible reading font size preference
   const currentBibleFontSize = bibleFontSize || 'medium';
@@ -325,6 +346,95 @@ export function SettingsScreen({
                 thumbColor={breakfastNotifs ? c.action : '#FFFFFF'}
               />
             </View>
+
+            {pushStatus && (
+              <>
+                <View style={s.cardDivider} />
+                <View style={s.cardRow}>
+                  <View style={s.rowIconBox}>
+                    <ShieldCheck
+                      size={18}
+                      color={
+                        pushStatus.status === 'registered'
+                          ? c.action
+                          : pushStatus.status === 'error' || pushStatus.status === 'permission-denied'
+                            ? c.critical
+                            : c.muted
+                      }
+                      strokeWidth={1.5}
+                    />
+                  </View>
+                  <View style={s.rowContent}>
+                    <Text style={s.rowTitle}>État des alertes push</Text>
+                    <Text
+                      style={[
+                        s.rowSubtitle,
+                        (pushStatus.status === 'error' || pushStatus.status === 'permission-denied') && {
+                          color: c.critical,
+                        },
+                      ]}
+                    >
+                      {pushStatus.detail}
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      s.pillBadge,
+                      pushStatus.status === 'error' || pushStatus.status === 'permission-denied'
+                        ? { backgroundColor: c.amberSurface }
+                        : null,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        s.pillBadgeText,
+                        pushStatus.status === 'error' || pushStatus.status === 'permission-denied'
+                          ? { color: c.amberText }
+                          : null,
+                      ]}
+                    >
+                      {pushStatus.status === 'registered'
+                        ? 'Actif'
+                        : pushStatus.status === 'registering'
+                          ? 'Sync…'
+                          : pushStatus.status === 'idle'
+                            ? 'Inactif'
+                            : 'À vérifier'}
+                    </Text>
+                  </View>
+                </View>
+              </>
+            )}
+
+            {onTestBreakfastAlarm && (
+              <>
+                <View style={s.cardDivider} />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Tester l’alarme Breakfast"
+                  disabled={testingAlarm}
+                  onPress={handleTestAlarm}
+                  style={({ pressed }) => [
+                    s.actionRow,
+                    pressed && s.pressed,
+                    testingAlarm && { opacity: 0.6 },
+                  ]}
+                >
+                  <View style={s.rowIconBox}>
+                    <Volume2 size={18} color={c.action} strokeWidth={1.5} />
+                  </View>
+                  <View style={s.rowContent}>
+                    <Text style={s.actionRowTitle}>
+                      {testingAlarm ? 'Déclenchement en cours…' : 'Tester l’alarme Breakfast'}
+                    </Text>
+                    <Text style={s.actionRowSubtitle}>
+                      {alarmFeedback ?? 'Joue immédiatement la sonnerie breakfast_generique.wav'}
+                    </Text>
+                  </View>
+                  <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />
+                </Pressable>
+              </>
+            )}
 
             <View style={s.cardDivider} />
 
