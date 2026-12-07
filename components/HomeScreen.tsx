@@ -1,7 +1,12 @@
 /** @jsxImportSource react */
 // Cet écran utilise StyleSheet : conserver les callbacks natifs de Pressable.
 // NativeWind 4 les intercepte et perd leurs styles (flex, arrondis, dimensions).
-import { useBreakfastPush } from '../lib/breakfast-push';
+import {
+  syncSeenBreakfastAlarm,
+  testBreakfastAlarm,
+  useBreakfastPush,
+  useBreakfastPushStatus,
+} from '../lib/breakfast-push';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, AppState, BackHandler, Image, Modal, Platform, Pressable,
@@ -243,6 +248,9 @@ export function HomeScreen(props: Props) {
   const scheduleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appActive = useRef(AppState.currentState === 'active');
   const mountedRef = useRef(true);
+  const breakfastNotificationsRef = useRef(props.breakfastNotifications);
+  breakfastNotificationsRef.current = props.breakfastNotifications;
+  const pushStatus = useBreakfastPushStatus();
   const playback = useBreakfastPlayer();
   const hasDailyVideo = hasBreakfastVideo(fullDailyBreakfast);
   const recentBreakfasts = fullDailyBreakfast
@@ -301,7 +309,10 @@ export function HomeScreen(props: Props) {
     if (isPull) setRefreshing(true);
     void loadBreakfastCatalogue(controller.signal)
       .then(catalogue => {
-        if (breakfastRequest.current === controller) setBreakfastCatalogue(catalogue);
+        if (breakfastRequest.current === controller) {
+          setBreakfastCatalogue(catalogue);
+          void syncSeenBreakfastAlarm(catalogue.daily, breakfastNotificationsRef.current);
+        }
       })
       .finally(() => {
         clearTimeout(timeout);
@@ -805,6 +816,8 @@ export function HomeScreen(props: Props) {
             emailVerified={props.emailVerified}
             breakfastNotifications={props.breakfastNotifications}
             onBreakfastNotificationsChange={props.onBreakfastNotificationsChange}
+            pushStatus={pushStatus}
+            onTestBreakfastAlarm={testBreakfastAlarm}
             communityNotifications={props.communityNotifications}
             busy={props.busy}
             accountError={props.accountError}
