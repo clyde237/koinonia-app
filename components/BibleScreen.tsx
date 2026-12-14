@@ -6,9 +6,7 @@ import {
   Alert,
   BackHandler,
   Clipboard,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -35,7 +33,6 @@ import {
 } from 'lucide-react-native';
 import {
   BIBLE_BOOKS,
-  DAILY_BIBLE_PASSAGE,
   adjacentChapter,
   formatBibleReference,
   getBibleBook,
@@ -46,7 +43,7 @@ import {
   type BibleVerse,
   type Testament,
 } from '../data/bible';
-import { loadBibleHighlights, loadBiblePosition, saveBibleHighlights, saveBiblePosition } from '../lib/bible-library';
+import { DEFAULT_BIBLE_PASSAGE, loadBibleHighlights, loadBiblePosition, saveBibleHighlights, saveBiblePosition } from '../lib/bible-library';
 import { type Cantique } from '../data/cantiques';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
@@ -54,6 +51,7 @@ import { AppHeader } from './AppHeader';
 import { BibleSearch } from './BibleSearch';
 import { CantiquesTab } from './CantiquesTab';
 import { FiligraneWatermark } from './FiligraneWatermark';
+import { KeyboardAvoidingContainer } from './KeyboardAvoidingContainer';
 
 export type FontSizeMode = 'small' | 'medium' | 'large' | 'xlarge';
 
@@ -76,7 +74,7 @@ type Props = {
   onDetailOpenChange?: (open: boolean) => void;
 };
 
-const DEFAULT_PASSAGE = { bookId: DAILY_BIBLE_PASSAGE.bookId, chapter: DAILY_BIBLE_PASSAGE.chapter };
+const DEFAULT_PASSAGE: BiblePassage = DEFAULT_BIBLE_PASSAGE;
 const verseActionsGap = 6;
 
 type LoadedChapter = {
@@ -678,7 +676,7 @@ export function BibleScreen({
           }
         }}
       >
-        <KeyboardAvoidingView style={s.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <KeyboardAvoidingContainer style={s.modalOverlay}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Fermer le sélecteur"
@@ -883,7 +881,7 @@ export function BibleScreen({
               </View>
             )}
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardAvoidingContainer>
       </Modal>
     </View>
   );

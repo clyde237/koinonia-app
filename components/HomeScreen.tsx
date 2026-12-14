@@ -43,6 +43,7 @@ import {
   getOfflineDailyVerse,
 } from '../lib/daily-verse';
 import { resolveHomeDailyVerseDisplay } from '../lib/bible-reference';
+import { useKeyboardVisible } from '../lib/keyboard';
 import {
   emptyBreakfastCatalogue,
   breakfastLoadingLabel,
@@ -236,6 +237,7 @@ export function HomeScreen(props: Props) {
   const unreadNotifCount = notifications.filter(n => !n.read).length;
   const [reduceTransparency, setReduceTransparency] = useState(false);
   const [navHeight, setNavHeight] = useState(80);
+  const keyboardVisible = useKeyboardVisible();
   const [dailyVerse, setDailyVerse] = useState<DailyVerse>(() => getOfflineDailyVerse());
   const [downloadRequest, setDownloadRequest] = useState<DownloadRequest | null>(null);
   const [{ daily: fullDailyBreakfast, items: breakfasts }, setBreakfastCatalogue] = useState(emptyBreakfastCatalogue);
@@ -288,6 +290,7 @@ export function HomeScreen(props: Props) {
       .then(items => {
         if (communitiesRequest.current === controller) setCommunities(items);
       })
+      .catch(() => {})
       .finally(() => {
         clearTimeout(timeout);
         if (communitiesRequest.current === controller) {
@@ -308,6 +311,7 @@ export function HomeScreen(props: Props) {
       .then(items => {
         if (eventsRequest.current === controller) setEvents(items);
       })
+      .catch(() => {})
       .finally(() => {
         clearTimeout(timeout);
         if (eventsRequest.current === controller) {
@@ -335,6 +339,7 @@ export function HomeScreen(props: Props) {
           void syncSeenBreakfastAlarm(catalogue.daily, breakfastNotificationsRef.current);
         }
       })
+      .catch(() => {})
       .finally(() => {
         clearTimeout(timeout);
         if (breakfastRequest.current === controller) {
@@ -920,7 +925,7 @@ export function HomeScreen(props: Props) {
         }}
         blurTarget={blurTarget}
         reduceTransparency={reduceTransparency}
-        isHidden={sheet !== null || isDetailOpen}
+        isHidden={sheet !== null || isDetailOpen || keyboardVisible}
         onLayoutHeight={h => {
           if (h > 0) setNavHeight(h);
         }}

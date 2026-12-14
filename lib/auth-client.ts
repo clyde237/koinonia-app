@@ -13,7 +13,7 @@ export const authClient = createAuthClient({
   baseURL: NEON_AUTH_URL, basePath: new URL(NEON_AUTH_URL).pathname,
   fetchOptions: { timeout: 30000, headers: authOrigin ? { Origin: authOrigin } : {} },
   plugins: [
-    expoClient({ scheme: 'koinonia', storagePrefix: `koinonia-${new URL(NEON_AUTH_URL).hostname.split('.')[0]}`, cookiePrefix: 'neon-auth', storage: SecureStore, disableCache: true }),
+    expoClient({ scheme: 'koinonia', storagePrefix: `koinonia-${new URL(NEON_AUTH_URL).hostname.split('.')[0]}`, cookiePrefix: 'neon-auth', storage: SecureStore }),
     jwtClient(), emailOTPClient(),
   ],
 });

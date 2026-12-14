@@ -1,5 +1,7 @@
 import { getBibleBook, type BiblePassage } from '../data/bible';
 
+export const DEFAULT_BIBLE_PASSAGE: BiblePassage = { bookId: 'genese', chapter: 1 };
+
 const memoryStore = new Map<string, string>();
 
 let secureStoreModule: typeof import('expo-secure-store') | null | undefined;

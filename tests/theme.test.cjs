@@ -276,6 +276,7 @@ test('the verse actions follow the latest selection and stay above the system co
       './BibleSearch': { BibleSearch: 'BibleSearch' },
       './CantiquesTab': { CantiquesTab: 'CantiquesTab' },
       './FiligraneWatermark': { FiligraneWatermark: 'FiligraneWatermark' },
+      './KeyboardAvoidingContainer': { KeyboardAvoidingContainer: 'KeyboardAvoidingContainer' },
     },
   });
   const render = () => {
