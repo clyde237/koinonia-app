@@ -3,31 +3,46 @@ import React, { useState, useMemo, useRef, useEffect, type ComponentRef, type Di
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   BackHandler,
   Image,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
   Bell,
   BellOff,
+  Check,
   ChevronRight,
   Clock3,
   HeartHandshake,
   Info,
   Lock,
   LogOut,
+  Mic,
+  Pin,
   Send,
   Shield,
+  ShieldCheck,
   Sparkles,
+  Trash2,
   UserPlus,
   Users,
   X,
@@ -36,18 +51,27 @@ import { AppHeader } from './AppHeader';
 import { KeyboardAvoidingContainer } from './KeyboardAvoidingContainer';
 import { SearchBar } from './SearchBar';
 import { FiligraneWatermark } from './FiligraneWatermark';
+import { VoiceMessagePlayer, formatVoiceDuration } from './VoiceMessagePlayer';
 import { useKeyboardVisible } from '../lib/keyboard';
 import {
   CommunityApiError,
+  deleteCommunityMessage,
+  fetchCommunityMembersForModerator,
   fetchCommunityMessages,
   leaveOrCancelCommunity,
   loadCommunities,
+  mergeCommunityMessages,
+  moderateCommunityMember,
+  pinCommunityMessage,
   requestJoinCommunity,
   resolveCommunityPalette,
   sendCommunityMessage,
+  sendCommunityVoiceMessage,
+  setCommunityReadOnly,
   toggleCommunityNotifications,
   type CommunityItem,
   type CommunityMessageItem,
+  type ModeratorCommunityMember,
 } from '../lib/communities-api';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
@@ -155,7 +179,14 @@ export function GroupsScreen({
   const [busyGroupId, setBusyGroupId] = useState<string | null>(null);
   const [inputText, setInputText] = useState('');
   const [showInfoModal, setShowInfoModal] = useState(false);
+  const [showModModal, setShowModModal] = useState(false);
+  const [modMembers, setModMembers] = useState<ModeratorCommunityMember[]>([]);
+  const [modLoading, setModLoading] = useState(false);
+  const [modBusyId, setModBusyId] = useState<string | null>(null);
   const chatScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const isNearBottomRef = useRef(true);
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(recorder, 250);
 
   useEffect(() => {
     if (parentCommunities !== undefined) return;
@@ -166,7 +197,7 @@ export function GroupsScreen({
     return () => controller.abort();
   }, [parentCommunities]);
 
-  // Charge et rafraîchit la conversation active toutes les 5 secondes tant que l'écran est ouvert.
+  // Charge et rafraîchit la conversation active en temps quasi réel (toutes les 3,5 s au premier plan).
   useEffect(() => {
     if (!selectedGroup || selectedGroup.myStatus !== 'member') {
       setMessages([]);
@@ -175,16 +206,23 @@ export function GroupsScreen({
     let active = true;
     const controller = new AbortController();
     setMessagesLoading(true);
+    isNearBottomRef.current = true;
 
     const fetchMsgs = (initial = false) => {
+      if (AppState.currentState !== 'active' && !initial) return;
       void fetchCommunityMessages(selectedGroup.id, controller.signal)
         .then(rows => {
           if (!active) return;
-          setMessages(rows);
+          setMessages(prev => mergeCommunityMessages(prev, rows));
           if (initial && selectedGroup.unreadCount > 0) {
             updateCommunities(prev =>
               prev.map(g => (g.id === selectedGroup.id ? { ...g, unreadCount: 0 } : g)),
             );
+          }
+          if (initial || isNearBottomRef.current) {
+            requestAnimationFrame(() => {
+              chatScrollRef.current?.scrollToEnd({ animated: !initial });
+            });
           }
         })
         .catch(error => {
@@ -201,13 +239,35 @@ export function GroupsScreen({
     };
 
     fetchMsgs(true);
-    const timer = setInterval(() => fetchMsgs(false), 5000);
+    const timer = setInterval(() => fetchMsgs(false), 3500);
+    const appSub = AppState.addEventListener('change', state => {
+      if (state === 'active') fetchMsgs(false);
+    });
     return () => {
       active = false;
       controller.abort();
       clearInterval(timer);
+      appSub.remove();
     };
   }, [selectedGroup?.id, selectedGroup?.myStatus]);
+
+  useEffect(() => {
+    if (!selectedGroup || selectedGroup.myStatus !== 'member' || selectedGroup.myRole !== 'moderator') {
+      setModMembers([]);
+      return;
+    }
+    let active = true;
+    setModLoading(true);
+    void fetchCommunityMembersForModerator(selectedGroup.id)
+      .then(res => {
+        if (active) setModMembers(res.members);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setModLoading(false);
+      });
+    return () => { active = false; };
+  }, [selectedGroup?.id, selectedGroup?.myRole, selectedGroup?.myStatus, showModModal]);
 
   useEffect(() => {
     onDetailOpenChange?.(selectedGroup !== null);
@@ -215,6 +275,10 @@ export function GroupsScreen({
 
   useEffect(() => {
     const handler = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (showModModal) {
+        setShowModModal(false);
+        return true;
+      }
       if (showInfoModal) {
         setShowInfoModal(false);
         return true;
@@ -234,7 +298,7 @@ export function GroupsScreen({
       return false;
     });
     return () => handler.remove();
-  }, [selectedGroup, showInfoModal, searchQuery, onBack]);
+  }, [selectedGroup, showInfoModal, showModModal, searchQuery, onBack]);
 
   const categories = useMemo(() => {
     const dynamic = Array.from(new Set(communities.map(g => g.category).filter(Boolean)));
@@ -350,18 +414,173 @@ export function GroupsScreen({
   const handleSendMessage = async () => {
     const text = inputText.trim();
     if (!text || !selectedGroup || sending) return;
+    const tempId = `temp-${Date.now()}`;
+    const optimistic: CommunityMessageItem = {
+      id: tempId,
+      communityId: selectedGroup.id,
+      senderName: 'Moi',
+      senderRole: selectedGroup.myRole === 'moderator' ? 'moderator' : 'member',
+      avatarInitials: 'M',
+      body: text,
+      createdAt: new Date().toISOString(),
+      timeLabel: 'Envoi…',
+      isMe: true,
+      pending: true,
+    };
+    setInputText('');
+    setMessages(prev => [...prev, optimistic]);
+    requestAnimationFrame(() => {
+      chatScrollRef.current?.scrollToEnd({ animated: true });
+    });
+
     setSending(true);
     try {
       const created = await sendCommunityMessage(selectedGroup.id, text);
-      setMessages(prev => [...prev, created]);
-      setInputText('');
-      setTimeout(() => {
-        chatScrollRef.current?.scrollToEnd({ animated: true });
-      }, 80);
+      setMessages(prev => prev.map(m => (m.id === tempId ? created : m)));
     } catch (err) {
+      setMessages(prev => prev.filter(m => m.id !== tempId));
+      setInputText(text);
       Alert.alert('Envoi impossible', err instanceof Error ? err.message : 'Veuillez réessayer.');
     } finally {
       setSending(false);
+    }
+  };
+
+  const startVoiceRecording = async () => {
+    if (!selectedGroup || sending || recorderState.isRecording) return;
+    try {
+      const permission = await requestRecordingPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Microphone requis', 'Autorisez l’accès au microphone pour enregistrer un message vocal.');
+        return;
+      }
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+    } catch {
+      Alert.alert('Enregistrement impossible', 'Le microphone n’a pas pu démarrer.');
+    }
+  };
+
+  const cancelVoiceRecording = async () => {
+    try {
+      if (recorderState.isRecording) await recorder.stop();
+    } catch {}
+    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+  };
+
+  const sendVoiceRecording = async () => {
+    if (!selectedGroup || !recorderState.isRecording) return;
+    const durationMs = Math.max(500, recorderState.durationMillis || 1000);
+    setSending(true);
+    try {
+      await recorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+      const uri = recorder.uri;
+      if (!uri) throw new Error('Audio introuvable.');
+
+      const tempId = `temp-voice-${Date.now()}`;
+      const optimistic: CommunityMessageItem = {
+        id: tempId,
+        communityId: selectedGroup.id,
+        senderName: 'Moi',
+        senderRole: selectedGroup.myRole === 'moderator' ? 'moderator' : 'member',
+        avatarInitials: 'M',
+        body: 'Message vocal',
+        audioUrl: uri,
+        audioDurationMs: durationMs,
+        createdAt: new Date().toISOString(),
+        timeLabel: 'Envoi…',
+        isMe: true,
+        pending: true,
+      };
+      setMessages(prev => [...prev, optimistic]);
+      requestAnimationFrame(() => chatScrollRef.current?.scrollToEnd({ animated: true }));
+
+      const created = await sendCommunityVoiceMessage(selectedGroup.id, uri, durationMs);
+      setMessages(prev => prev.map(m => (m.id === tempId ? created : m)));
+    } catch (err) {
+      setMessages(prev => prev.filter(m => !m.id.startsWith('temp-voice-')));
+      Alert.alert('Envoi vocal impossible', err instanceof Error ? err.message : 'Veuillez réessayer.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleMessageActions = (msg: CommunityMessageItem) => {
+    if (!selectedGroup || msg.pending) return;
+    const isMod = selectedGroup.myRole === 'moderator';
+    if (!isMod && !msg.isMe) return;
+
+    const actions: { text: string; style?: 'default' | 'cancel' | 'destructive'; onPress?: () => void }[] = [];
+    if (isMod) {
+      const willPin = !msg.pinnedAt;
+      actions.push({
+        text: willPin ? 'Épingler ce message' : 'Désépingler',
+        onPress: () => {
+          void pinCommunityMessage(selectedGroup.id, msg.id, willPin)
+            .then(updated => {
+              setMessages(prev =>
+                prev.map(m =>
+                  m.id === updated.id ? updated : willPin ? { ...m, pinnedAt: null } : m,
+                ),
+              );
+            })
+            .catch(err => Alert.alert('Action impossible', err instanceof Error ? err.message : 'Erreur.'));
+        },
+      });
+    }
+    if (isMod || msg.isMe) {
+      actions.push({
+        text: 'Supprimer le message',
+        style: 'destructive',
+        onPress: () => {
+          void deleteCommunityMessage(selectedGroup.id, msg.id)
+            .then(() => {
+              setMessages(prev => prev.filter(m => m.id !== msg.id));
+            })
+            .catch(err => Alert.alert('Suppression impossible', err instanceof Error ? err.message : 'Erreur.'));
+        },
+      });
+    }
+    actions.push({ text: 'Fermer', style: 'cancel' });
+    Alert.alert(msg.senderName, msg.body, actions);
+  };
+
+  const handleModeratorDecision = async (userId: string, status: 'member' | 'rejected' | 'suspended') => {
+    if (!selectedGroup || modBusyId) return;
+    setModBusyId(userId);
+    try {
+      const updated = await moderateCommunityMember(selectedGroup.id, userId, status);
+      setModMembers(prev => {
+        if (status === 'rejected' || status === 'suspended') {
+          return prev.filter(m => m.userId !== userId);
+        }
+        return prev.map(m => (m.userId === userId ? updated : m));
+      });
+      onRefresh?.();
+    } catch (err) {
+      Alert.alert('Modération impossible', err instanceof Error ? err.message : 'Veuillez réessayer.');
+    } finally {
+      setModBusyId(null);
+    }
+  };
+
+  const handleToggleReadOnly = async (next: boolean) => {
+    if (!selectedGroup) return;
+    updateCommunities(prev =>
+      prev.map(g => (g.id === selectedGroup.id ? { ...g, readOnly: next } : g)),
+    );
+    try {
+      await setCommunityReadOnly(selectedGroup.id, next);
+    } catch (err) {
+      updateCommunities(prev =>
+        prev.map(g => (g.id === selectedGroup.id ? { ...g, readOnly: !next } : g)),
+      );
+      Alert.alert('Modification impossible', err instanceof Error ? err.message : 'Veuillez réessayer.');
     }
   };
 
@@ -372,7 +591,10 @@ export function GroupsScreen({
   // --- VUE DE CONVERSATION ---
   if (selectedGroup) {
     const isMember = selectedGroup.myStatus === 'member';
-    const canWrite = isMember && (!selectedGroup.readOnly || selectedGroup.myRole === 'moderator');
+    const isModerator = isMember && selectedGroup.myRole === 'moderator';
+    const canWrite = isMember && (!selectedGroup.readOnly || isModerator);
+    const pendingRequestsCount = modMembers.filter(m => m.status === 'pending').length;
+    const pinnedMessage = messages.find(m => Boolean(m.pinnedAt));
 
     return (
       <View style={s.root}>
@@ -400,12 +622,30 @@ export function GroupsScreen({
                   {selectedGroup.name}
                 </Text>
                 <Text numberOfLines={1} style={s.chatHeaderSubtitle}>
-                  {selectedGroup.membersCount} membre(s) {selectedGroup.readOnly ? '· Lecture seule' : ''}
+                  {selectedGroup.membersCount} membre(s)
+                  {isModerator ? ' · Animateur' : ''}
+                  {selectedGroup.readOnly ? ' · Lecture seule' : ''}
                 </Text>
               </View>
             </Pressable>
 
             <View style={s.chatHeaderActions}>
+              {isModerator && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Gestion du groupe animateur"
+                  onPress={() => setShowModModal(true)}
+                  style={({ pressed }) => [s.iconButton, pressed && s.pressed]}
+                >
+                  <ShieldCheck size={20} color={c.action} strokeWidth={2} />
+                  {pendingRequestsCount > 0 && (
+                    <View style={s.modPendingDot}>
+                      <Text style={s.modPendingDotText}>{pendingRequestsCount}</Text>
+                    </View>
+                  )}
+                </Pressable>
+              )}
+
               {isMember && (
                 <Pressable
                   accessibilityRole="button"
@@ -435,6 +675,20 @@ export function GroupsScreen({
               </Pressable>
             </View>
           </View>
+
+          {pinnedMessage && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => isModerator && handleMessageActions(pinnedMessage)}
+              style={s.pinnedBanner}
+            >
+              <Pin size={14} color={c.action} strokeWidth={2} />
+              <Text numberOfLines={1} style={s.pinnedBannerText}>
+                <Text style={{ fontFamily: fonts.bold }}>{pinnedMessage.senderName} : </Text>
+                {pinnedMessage.body}
+              </Text>
+            </Pressable>
+          )}
 
           {showInfoModal && (
             <View style={s.infoCardDrawer}>
@@ -492,6 +746,16 @@ export function GroupsScreen({
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
+              scrollEventThrottle={100}
+              onScroll={e => {
+                const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+                isNearBottomRef.current = layoutMeasurement.height + contentOffset.y >= contentSize.height - 80;
+              }}
+              onContentSizeChange={() => {
+                if (isNearBottomRef.current) {
+                  chatScrollRef.current?.scrollToEnd({ animated: false });
+                }
+              }}
               contentContainerStyle={s.chatMessagesContainer}
             >
               <View style={s.welcomeSystemBox}>
@@ -546,7 +810,9 @@ export function GroupsScreen({
                       </View>
                     )}
 
-                    <View
+                    <Pressable
+                      onLongPress={() => handleMessageActions(msg)}
+                      delayLongPress={260}
                       style={[
                         s.messageBubble,
                         msg.isMe ? s.messageBubbleMe : s.messageBubbleOther,
@@ -568,14 +834,34 @@ export function GroupsScreen({
                         </View>
                       )}
 
-                      <Text style={[s.messageText, msg.isMe && s.messageTextMe]}>
-                        {msg.body}
-                      </Text>
+                      {msg.audioUrl ? (
+                        <View style={{ gap: 4 }}>
+                          <VoiceMessagePlayer
+                            uri={msg.audioUrl}
+                            durationMs={msg.audioDurationMs}
+                            isMe={msg.isMe}
+                            colors={c}
+                            isDark={isDark}
+                          />
+                          {msg.body && msg.body !== 'Message vocal' && (
+                            <Text style={[s.messageText, msg.isMe && s.messageTextMe]}>{msg.body}</Text>
+                          )}
+                        </View>
+                      ) : (
+                        <Text style={[s.messageText, msg.isMe && s.messageTextMe]}>
+                          {msg.body}
+                        </Text>
+                      )}
 
-                      <Text style={[s.messageTime, msg.isMe && s.messageTimeMe]}>
-                        {msg.timeLabel}
-                      </Text>
-                    </View>
+                      <View style={s.messageFooterRow}>
+                        {msg.pinnedAt && (
+                          <Pin size={10} color={msg.isMe ? 'rgba(255,255,255,0.8)' : c.action} />
+                        )}
+                        <Text style={[s.messageTime, msg.isMe && s.messageTimeMe]}>
+                          {msg.pending ? 'Envoi…' : msg.timeLabel}
+                        </Text>
+                      </View>
+                    </Pressable>
                   </View>
                 ))
               )}
@@ -606,30 +892,66 @@ export function GroupsScreen({
                   ))}
                 </View>
 
-                <View style={s.chatInputBar}>
-                  <TextInput
-                    value={inputText}
-                    onChangeText={setInputText}
-                    placeholder="Écrire un message ou un sujet de prière…"
-                    placeholderTextColor={c.muted}
-                    style={s.chatTextInput}
-                    multiline
-                    editable={!sending}
-                  />
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Envoyer le message"
-                    disabled={!inputText.trim() || sending}
-                    onPress={handleSendMessage}
-                    style={({ pressed }) => [
-                      s.sendBtn,
-                      (!inputText.trim() || sending) && s.sendBtnDisabled,
-                      pressed && s.pressed,
-                    ]}
-                  >
-                    <Send size={18} color="#FFFFFF" strokeWidth={2} />
-                  </Pressable>
-                </View>
+                {recorderState.isRecording ? (
+                  <View style={s.recordingBar}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Annuler l’enregistrement vocal"
+                      onPress={() => { void cancelVoiceRecording(); }}
+                      style={({ pressed }) => [s.cancelRecBtn, pressed && s.pressed]}
+                    >
+                      <Trash2 size={18} color={c.critical} strokeWidth={2} />
+                    </Pressable>
+                    <View style={s.recordingCenter}>
+                      <View style={s.recordingDot} />
+                      <Text style={s.recordingTimerText}>
+                        Enregistrement · {formatVoiceDuration(recorderState.durationMillis || 0)}
+                      </Text>
+                    </View>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Envoyer le message vocal"
+                      disabled={sending}
+                      onPress={() => { void sendVoiceRecording(); }}
+                      style={({ pressed }) => [s.sendBtn, pressed && s.pressed]}
+                    >
+                      <Send size={18} color={isDark ? c.onHeroAction : '#FFFFFF'} strokeWidth={2} />
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View style={s.chatInputBar}>
+                    <TextInput
+                      value={inputText}
+                      onChangeText={setInputText}
+                      placeholder="Écrire un message ou un sujet de prière…"
+                      placeholderTextColor={c.muted}
+                      style={s.chatTextInput}
+                      multiline
+                      editable={!sending}
+                    />
+                    {inputText.trim().length > 0 ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Envoyer le message"
+                        disabled={sending}
+                        onPress={handleSendMessage}
+                        style={({ pressed }) => [s.sendBtn, pressed && s.pressed]}
+                      >
+                        <Send size={18} color={isDark ? c.onHeroAction : '#FFFFFF'} strokeWidth={2} />
+                      </Pressable>
+                    ) : (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Enregistrer un message vocal"
+                        disabled={sending}
+                        onPress={() => { void startVoiceRecording(); }}
+                        style={({ pressed }) => [s.sendBtn, pressed && s.pressed]}
+                      >
+                        <Mic size={19} color={isDark ? c.onHeroAction : '#FFFFFF'} strokeWidth={2} />
+                      </Pressable>
+                    )}
+                  </View>
+                )}
               </View>
             ) : selectedGroup.myStatus === 'pending' ? (
               <View style={[s.pendingBanner, { paddingBottom: Math.max(insets.bottom, 16) }]}>
@@ -641,6 +963,132 @@ export function GroupsScreen({
             ) : null}
           </KeyboardAvoidingContainer>
         </View>
+
+        <Modal
+          visible={showModModal}
+          animationType="slide"
+          transparent
+          statusBarTranslucent
+          navigationBarTranslucent
+          onRequestClose={() => setShowModModal(false)}
+        >
+          <View style={s.modModalOverlay}>
+            <Pressable style={s.modModalScrim} onPress={() => setShowModModal(false)} />
+            <View style={[s.modModalSheet, { paddingBottom: Math.max(insets.bottom, 20) }]}>
+              <View style={s.modModalHeader}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <ShieldCheck size={20} color={c.action} />
+                  <Text style={s.modModalTitle}>Espace Animateur</Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Fermer"
+                  onPress={() => setShowModModal(false)}
+                  style={s.infoCloseBtn}
+                >
+                  <X size={18} color={c.text} />
+                </Pressable>
+              </View>
+
+              <View style={s.modSettingRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.modSettingTitle}>Mode lecture seule</Text>
+                  <Text style={s.modSettingSub}>
+                    Seuls les responsables et animateurs peuvent publier.
+                  </Text>
+                </View>
+                <Switch
+                  value={selectedGroup.readOnly}
+                  onValueChange={val => { void handleToggleReadOnly(val); }}
+                  trackColor={{ true: c.action }}
+                />
+              </View>
+
+              <ScrollView style={{ maxHeight: 340 }} showsVerticalScrollIndicator={false}>
+                {modLoading ? (
+                  <ActivityIndicator color={c.action} style={{ marginVertical: 20 }} />
+                ) : (
+                  <>
+                    <Text style={s.modSectionLabel}>
+                      Demandes en attente ({modMembers.filter(m => m.status === 'pending').length})
+                    </Text>
+                    {modMembers.filter(m => m.status === 'pending').length === 0 ? (
+                      <Text style={s.modEmptyText}>Aucune demande en attente.</Text>
+                    ) : (
+                      modMembers
+                        .filter(m => m.status === 'pending')
+                        .map(m => (
+                          <View key={m.userId} style={s.modMemberRow}>
+                            <Text style={s.modMemberName} numberOfLines={1}>{m.displayName}</Text>
+                            <View style={{ flexDirection: 'row', gap: 8 }}>
+                              <Pressable
+                                accessibilityRole="button"
+                                disabled={modBusyId === m.userId}
+                                onPress={() => { void handleModeratorDecision(m.userId, 'member'); }}
+                                style={[s.modActionChip, { backgroundColor: c.action }]}
+                              >
+                                <Check size={14} color={isDark ? c.onHeroAction : '#FFFFFF'} />
+                                <Text style={[s.modActionChipText, { color: isDark ? c.onHeroAction : '#FFFFFF' }]}>
+                                  Valider
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                accessibilityRole="button"
+                                disabled={modBusyId === m.userId}
+                                onPress={() => { void handleModeratorDecision(m.userId, 'rejected'); }}
+                                style={[s.modActionChip, { backgroundColor: c.surfaceRaised, borderWidth: 1, borderColor: c.divider }]}
+                              >
+                                <X size={14} color={c.critical} />
+                              </Pressable>
+                            </View>
+                          </View>
+                        ))
+                    )}
+
+                    <Text style={[s.modSectionLabel, { marginTop: 14 }]}>
+                      Membres ({modMembers.filter(m => m.status === 'member').length})
+                    </Text>
+                    {modMembers
+                      .filter(m => m.status === 'member')
+                      .map(m => (
+                        <View key={m.userId} style={s.modMemberRow}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={s.modMemberName} numberOfLines={1}>{m.displayName}</Text>
+                            <Text style={s.modMemberRole}>
+                              {m.role === 'moderator' ? 'Animateur' : 'Membre'}
+                            </Text>
+                          </View>
+                          {m.role !== 'moderator' && (
+                            <Pressable
+                              accessibilityRole="button"
+                              disabled={modBusyId === m.userId}
+                              onPress={() => {
+                                Alert.alert(
+                                  `Retirer ${m.displayName} ?`,
+                                  'Ce membre ne pourra plus accéder aux discussions du groupe.',
+                                  [
+                                    { text: 'Annuler', style: 'cancel' },
+                                    {
+                                      text: 'Retirer',
+                                      style: 'destructive',
+                                      onPress: () => { void handleModeratorDecision(m.userId, 'suspended'); },
+                                    },
+                                  ],
+                                );
+                              }}
+                              style={[s.modActionChip, { backgroundColor: c.surfaceRaised, borderWidth: 1, borderColor: c.divider }]}
+                            >
+                              <Text style={[s.modActionChipText, { color: c.critical }]}>Retirer</Text>
+                            </Pressable>
+                          )}
+                        </View>
+                      ))}
+                  </>
+                )}
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
       </View>
     );
   }
@@ -1502,6 +1950,175 @@ function createGroupsStyles(c: ThemeColors, isDark: boolean) {
   },
   messageTimeMe: {
     color: 'rgba(255,255,255,0.75)',
+  },
+  messageFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 4,
+    marginTop: 2,
+  },
+  pinnedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: isDark ? c.surfaceRaised : c.mint,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: c.divider,
+  },
+  pinnedBannerText: {
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: 12.5,
+    color: c.text,
+  },
+  modPendingDot: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: c.amber,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  modPendingDotText: {
+    fontFamily: fonts.bold,
+    fontSize: 9.5,
+    color: '#3B2900',
+  },
+  recordingBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 44,
+  },
+  cancelRecBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: isDark ? c.surfaceRaised : '#FEE2E2',
+  },
+  recordingCenter: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: isDark ? c.surfaceRaised : '#F4F2EC',
+  },
+  recordingDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#DC2626',
+  },
+  recordingTimerText: {
+    fontFamily: fonts.heading,
+    fontSize: 13.5,
+    color: c.text,
+  },
+  modModalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(5,9,16,0.55)',
+  },
+  modModalScrim: {
+    ...StyleSheet.absoluteFill,
+  },
+  modModalSheet: {
+    backgroundColor: c.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    maxHeight: '80%',
+  },
+  modModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  modModalTitle: {
+    fontFamily: fonts.bold,
+    fontSize: 17,
+    color: c.text,
+  },
+  modSettingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: c.divider,
+    marginBottom: 12,
+  },
+  modSettingTitle: {
+    fontFamily: fonts.bold,
+    fontSize: 14,
+    color: c.text,
+  },
+  modSettingSub: {
+    fontFamily: fonts.body,
+    fontSize: 12,
+    color: c.muted,
+    marginTop: 2,
+  },
+  modSectionLabel: {
+    fontFamily: fonts.bold,
+    fontSize: 12.5,
+    color: c.muted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 8,
+  },
+  modEmptyText: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    color: c.muted,
+    marginBottom: 8,
+  },
+  modMemberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: c.divider,
+  },
+  modMemberName: {
+    flex: 1,
+    fontFamily: fonts.heading,
+    fontSize: 14,
+    color: c.text,
+  },
+  modMemberRole: {
+    fontFamily: fonts.body,
+    fontSize: 11.5,
+    color: c.muted,
+  },
+  modActionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
+  },
+  modActionChipText: {
+    fontFamily: fonts.bold,
+    fontSize: 12,
   },
   chatComposerRoot: {
     backgroundColor: c.surface,
