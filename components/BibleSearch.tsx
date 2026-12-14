@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 import {
   BIBLE_BOOKS,
@@ -17,6 +17,7 @@ import {
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 import { SearchBar } from './SearchBar';
+import { KeyboardAvoidingContainer } from './KeyboardAvoidingContainer';
 
 type Props = {
   database?: unknown;
@@ -96,7 +97,7 @@ export function BibleSearch({ book, chapter, verses, inset, onOpen }: Props) {
     : page?.error ?? 'Aucun passage trouvé.';
 
   return (
-    <KeyboardAvoidingView style={s.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingContainer style={s.root}>
       <View style={s.controls}>
         <SearchBar
           value={query}
@@ -123,6 +124,7 @@ export function BibleSearch({ book, chapter, verses, inset, onOpen }: Props) {
         data={page?.items}
         keyExtractor={(item, index) => `${item.passage.bookId}:${item.passage.chapter}:${item.passage.verse ?? 0}:${index}`}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={[s.list, { paddingBottom: inset + 24 }]}
         ListEmptyComponent={<Text style={s.empty}>{emptyText}</Text>}
         renderItem={({ item }) => (
@@ -142,7 +144,7 @@ export function BibleSearch({ book, chapter, verses, inset, onOpen }: Props) {
           </Pressable>
         )}
       />
-    </KeyboardAvoidingView>
+    </KeyboardAvoidingContainer>
   );
 }
 

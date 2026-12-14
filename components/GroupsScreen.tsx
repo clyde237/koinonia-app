@@ -5,8 +5,6 @@ import {
   Alert,
   BackHandler,
   Image,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -35,8 +33,10 @@ import {
   X,
 } from 'lucide-react-native';
 import { AppHeader } from './AppHeader';
+import { KeyboardAvoidingContainer } from './KeyboardAvoidingContainer';
 import { SearchBar } from './SearchBar';
 import { FiligraneWatermark } from './FiligraneWatermark';
+import { useKeyboardVisible } from '../lib/keyboard';
 import {
   CommunityApiError,
   fetchCommunityMessages,
@@ -130,6 +130,7 @@ export function GroupsScreen({
   const s = useMemo(() => createGroupsStyles(c, isDark), [c, isDark]);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const keyboardVisible = useKeyboardVisible();
   const compact = width < 370;
   const gutter = compact ? 16 : 20;
 
@@ -482,13 +483,15 @@ export function GroupsScreen({
             </View>
           )}
 
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          <KeyboardAvoidingContainer
             style={s.grow}
+            onKeyboardShow={() => chatScrollRef.current?.scrollToEnd({ animated: true })}
           >
             <ScrollView
               ref={chatScrollRef}
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
               contentContainerStyle={s.chatMessagesContainer}
             >
               <View style={s.welcomeSystemBox}>
@@ -589,7 +592,7 @@ export function GroupsScreen({
                 </View>
               </View>
             ) : canWrite ? (
-              <View style={[s.chatComposerRoot, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+              <View style={[s.chatComposerRoot, { paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 12) }]}>
                 <View style={s.quickEmojisRow}>
                   {['🙏 Amen', '🙌 Gloire à Dieu', '🔥', '❤️', 'Prière'].map(item => (
                     <Pressable
@@ -636,7 +639,7 @@ export function GroupsScreen({
                 </Text>
               </View>
             ) : null}
-          </KeyboardAvoidingView>
+          </KeyboardAvoidingContainer>
         </View>
       </View>
     );
@@ -646,9 +649,11 @@ export function GroupsScreen({
   return (
     <View style={s.root}>
       <FiligraneWatermark opacity={0.15} />
-      <View style={s.grow}>
+      <KeyboardAvoidingContainer style={s.grow}>
         <ScrollView
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -659,7 +664,7 @@ export function GroupsScreen({
           }
           contentContainerStyle={[
             s.mainScroll,
-            { paddingHorizontal: gutter, paddingBottom: navHeight + insets.bottom + 36 },
+            { paddingHorizontal: gutter, paddingBottom: keyboardVisible ? 16 : navHeight + insets.bottom + 36 },
           ]}
         >
           <AppHeader
@@ -964,7 +969,7 @@ export function GroupsScreen({
             </View>
           )}
         </ScrollView>
-      </View>
+      </KeyboardAvoidingContainer>
     </View>
   );
 }

@@ -1,11 +1,12 @@
 import React, { useState, useMemo } from 'react';
 import {
-  Modal, View, Text, TextInput, Pressable, FlatList, ScrollView, StyleSheet, Platform, KeyboardAvoidingView,
+  Modal, View, Text, TextInput, Pressable, FlatList, ScrollView, StyleSheet, Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Search, X, Check } from 'lucide-react-native';
 import { Country, COUNTRIES, POPULAR_COUNTRIES, searchCountries } from '../data/countries';
 import { fonts, homeTheme } from '../lib/theme';
+import { KeyboardAvoidingContainer } from './KeyboardAvoidingContainer';
 
 export interface CountryPickerModalProps {
   visible: boolean;
@@ -65,10 +66,7 @@ export function CountryPickerModal({
       navigationBarTranslucent
       onRequestClose={handleClose}
     >
-      <KeyboardAvoidingView
-        style={styles.modalOverlay}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
+      <KeyboardAvoidingContainer style={styles.modalOverlay}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Fermer la sélection de pays"
@@ -223,7 +221,7 @@ export function CountryPickerModal({
             }}
           />
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardAvoidingContainer>
     </Modal>
   );
 }

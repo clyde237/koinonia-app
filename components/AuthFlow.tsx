@@ -4,13 +4,15 @@ import { useEffect, useRef, useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import { ArrowLeft, Check, ChevronDown, Eye, EyeOff, Camera, UserRound, Moon, Sun } from 'lucide-react-native';
 import {
-  ActivityIndicator, Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView,
+  ActivityIndicator, Alert, Image, Pressable, ScrollView,
   StyleSheet, Switch, Text, TextInput, View, type TextInputProps,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HomeScreen } from './HomeScreen';
+import { KeyboardAvoidingContainer } from './KeyboardAvoidingContainer';
 import { authClient, accountError, getAccessToken } from '../lib/auth-client';
-import { loadAccountProfile, saveAccountProfile, uploadAccountPhoto, deleteAccountPhoto, photoURL, setBreakfastNotificationPreference } from '../lib/account-api';
+import { loadAccountProfile, saveAccountProfile, uploadAccountPhoto, deleteAccountPhoto, photoURL, setBreakfastNotificationPreference, type AccountProfile } from '../lib/account-api';
+import { clearOfflineSession, isUnauthorizedSessionError, loadOfflineSession, saveOfflineSession, type OfflineSessionSnapshot, type OfflineSessionUser } from '../lib/offline-session';
 import { loadCommunities, type CommunityItem } from '../lib/communities-api';
 import { Country, COUNTRIES, DEFAULT_COUNTRY, findCountryByName, findCountryByDialCode } from '../data/countries';
 import { CountryPickerModal } from './CountryPickerModal';
@@ -58,10 +60,13 @@ export function AuthFlow({ colors }: Props) {
   const [communityNotifications, setCommunityNotifications] = useState(true);
 
   const { data: session, isPending: sessionPending } = authClient.useSession();
+  const [offlineChecked, setOfflineChecked] = useState(false);
+  const [offlineSnapshot, setOfflineSnapshot] = useState<OfflineSessionSnapshot | null>(null);
   const [checking, setChecking] = useState(true);
   const [restoreError, setRestoreError] = useState('');
   const [restoreRevision, setRestoreRevision] = useState(0);
   const restoredRevision = useRef(-1);
+  const syncedOnlineUser = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
@@ -72,6 +77,63 @@ export function AuthFlow({ colors }: Props) {
   const savedPhoto = useRef<string | null>(null);
   const activeUser = useRef<string | null>(null);
   const submitting = useRef(false);
+
+  const applyHydratedProfile = (user: OfflineSessionUser, profile: AccountProfile, token: string | null) => {
+    setName(user.name);
+    setEmail(user.email);
+    let activeCountry = DEFAULT_COUNTRY;
+    if (profile.country) {
+      const byName = findCountryByName(profile.country);
+      if (byName) activeCountry = byName;
+    }
+    if (profile.phone) {
+      let byDial: Country | undefined;
+      if (activeCountry && profile.phone.startsWith(activeCountry.dialCode)) {
+        byDial = activeCountry;
+      } else {
+        byDial = COUNTRIES.find(c => profile.phone.startsWith(c.dialCode));
+      }
+      if (byDial) {
+        activeCountry = byDial;
+        setNationalPhone(profile.phone.slice(byDial.dialCode.length).trim());
+      } else {
+        setNationalPhone(profile.phone);
+      }
+      setPhone(profile.phone);
+    } else {
+      setNationalPhone('');
+      setPhone('');
+    }
+    setSelectedCountry(activeCountry);
+    setCountry(profile.country); setCity(profile.city); setChurch(profile.church);
+    setNoChurch(profile.noChurch); setInterests(profile.interests); setPeriod(profile.period);
+    setSelectedGroups(profile.requestedGroups); setBreakfastNotifications(profile.breakfastNotifications);
+    setCommunityNotifications(profile.communityNotifications); setProfileCompleted(profile.onboardingCompleted);
+    savedPhoto.current = photoURL(profile.photo); setProfilePhoto(savedPhoto.current);
+    setAvatarHeaders(token ? { Authorization: `Bearer ${token}` } : {});
+    setStep(Math.min(profile.onboardingStep, 4));
+    setScreen(profile.onboardingCompleted ? 'home' : 'onboarding');
+  };
+
+  useEffect(() => {
+    let active = true;
+    loadOfflineSession()
+      .then(snapshot => {
+        if (!active) return;
+        setOfflineSnapshot(snapshot);
+        if (snapshot && !activeUser.current) {
+          activeUser.current = snapshot.user.id;
+          applyHydratedProfile(snapshot.user, snapshot.profile, null);
+          setChecking(false);
+          setRestoreError('');
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setOfflineChecked(true);
+      });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (screen !== 'onboarding') return;
@@ -89,10 +151,27 @@ export function AuthFlow({ colors }: Props) {
   }, [screen]);
 
   useEffect(() => {
-    if (sessionPending) return;
+    if (!offlineChecked) return;
+    if (sessionPending && !session?.user) {
+      if (offlineSnapshot) {
+        setChecking(false);
+        setRestoreError('');
+      }
+      return;
+    }
     if (!session?.user) {
+      if (offlineSnapshot) {
+        // Hors connexion après une première authentification : garder l'accès local ouvert.
+        if (activeUser.current !== offlineSnapshot.user.id) {
+          activeUser.current = offlineSnapshot.user.id;
+          applyHydratedProfile(offlineSnapshot.user, offlineSnapshot.profile, null);
+        }
+        setChecking(false);
+        setRestoreError('');
+        return;
+      }
       if (activeUser.current) {
-        activeUser.current = null; savedPhoto.current = null;
+        activeUser.current = null; syncedOnlineUser.current = null; savedPhoto.current = null;
         setScreen('login'); setName(''); setEmail(''); setPassword(''); setProfilePhoto(null);
         setPhone(''); setNationalPhone(''); setSelectedCountry(DEFAULT_COUNTRY); setCountry(''); setCity(''); setChurch(''); setNoChurch(false);
         setInterests([]); setSelectedGroups([]); setPeriod(periods[0]); setStep(0);
@@ -100,55 +179,57 @@ export function AuthFlow({ colors }: Props) {
       }
       setChecking(false); setRestoreError(''); return;
     }
-    if (activeUser.current === session.user.id && restoredRevision.current === restoreRevision) return;
+    if (syncedOnlineUser.current === session.user.id && restoredRevision.current === restoreRevision) return;
     let cancelled = false;
-    setChecking(true); setRestoreError('');
+    const hasLocalSnapshot = offlineSnapshot?.user.id === session.user.id;
+    if (!hasLocalSnapshot) setChecking(true);
+    setRestoreError('');
     void (async () => {
       try {
         const profile = await loadAccountProfile();
         const token = await getAccessToken();
         if (cancelled) return;
-        activeUser.current = session.user.id; restoredRevision.current = restoreRevision;
-        setName(session.user.name); setEmail(session.user.email);
-        let activeCountry = DEFAULT_COUNTRY;
-        if (profile.country) {
-          const byName = findCountryByName(profile.country);
-          if (byName) activeCountry = byName;
-        }
-        if (profile.phone) {
-          let byDial: Country | undefined;
-          if (activeCountry && profile.phone.startsWith(activeCountry.dialCode)) {
-            byDial = activeCountry;
-          } else {
-            byDial = COUNTRIES.find(c => profile.phone.startsWith(c.dialCode));
-          }
-          if (byDial) {
-            activeCountry = byDial;
-            setNationalPhone(profile.phone.slice(byDial.dialCode.length).trim());
-          } else {
-            setNationalPhone(profile.phone);
-          }
-          setPhone(profile.phone);
-        } else {
-          setNationalPhone('');
-          setPhone('');
-        }
-        setSelectedCountry(activeCountry);
-        setCountry(profile.country); setCity(profile.city); setChurch(profile.church);
-        setNoChurch(profile.noChurch); setInterests(profile.interests); setPeriod(profile.period);
-        setSelectedGroups(profile.requestedGroups); setBreakfastNotifications(profile.breakfastNotifications);
-        setCommunityNotifications(profile.communityNotifications); setProfileCompleted(profile.onboardingCompleted);
-        savedPhoto.current = photoURL(profile.photo); setProfilePhoto(savedPhoto.current);
-        setAvatarHeaders({ Authorization: `Bearer ${token}` });
-        setStep(Math.min(profile.onboardingStep, 4));
-        setScreen(profile.onboardingCompleted ? 'home' : 'onboarding');
+        const userSnapshot: OfflineSessionUser = {
+          id: session.user.id,
+          name: session.user.name,
+          email: session.user.email,
+          emailVerified: Boolean(session.user.emailVerified),
+        };
+        const snapshot: OfflineSessionSnapshot = {
+          user: userSnapshot,
+          profile,
+          savedAt: new Date().toISOString(),
+        };
+        activeUser.current = session.user.id;
+        syncedOnlineUser.current = session.user.id;
+        restoredRevision.current = restoreRevision;
+        setOfflineSnapshot(snapshot);
+        void saveOfflineSession(snapshot);
+        applyHydratedProfile(userSnapshot, profile, token);
         setPassword(''); setCurrentPassword('');
-      } catch (error) {
-        if (!cancelled) setRestoreError(error instanceof Error ? error.message : 'Impossible de retrouver votre profil.');
+      } catch (err) {
+        if (cancelled) return;
+        if (isUnauthorizedSessionError(err)) {
+          await clearOfflineSession();
+          setOfflineSnapshot(null);
+          activeUser.current = null;
+          syncedOnlineUser.current = null;
+          setProfileCompleted(false);
+          setScreen('login');
+          setError('Votre session a expiré. Reconnectez-vous.');
+          setRestoreError('');
+        } else if (hasLocalSnapshot && offlineSnapshot) {
+          // Panne réseau ou API injoignable : on conserve l'accès hors ligne avec le profil en cache.
+          activeUser.current = offlineSnapshot.user.id;
+          restoredRevision.current = restoreRevision;
+          setRestoreError('');
+        } else {
+          setRestoreError(err instanceof Error ? err.message : 'Impossible de retrouver votre profil.');
+        }
       } finally { if (!cancelled) setChecking(false); }
     })();
     return () => { cancelled = true; };
-  }, [session?.user.id, sessionPending, restoreRevision]);
+  }, [offlineChecked, offlineSnapshot, session?.user?.id, sessionPending, restoreRevision]);
 
   const run = async (action: () => Promise<void>) => {
     if (submitting.current) return;
@@ -158,10 +239,19 @@ export function AuthFlow({ colors }: Props) {
     finally { submitting.current = false; setBusy(false); }
   };
   const signOut = () => run(async () => {
-    await signOutWithBreakfastPushCleanup(async () => {
-      const result = await authClient.signOut();
-      if (result.error) throw new Error(accountError(result.error));
-    });
+    await clearOfflineSession();
+    try {
+      await signOutWithBreakfastPushCleanup(async () => {
+        const result = await authClient.signOut();
+        if (result.error) throw new Error(accountError(result.error));
+      });
+    } catch {
+      // Hors connexion : la déconnexion locale suffit à fermer la session.
+    }
+    activeUser.current = null;
+    syncedOnlineUser.current = null;
+    setOfflineSnapshot(null);
+    setRestoreError('');
     setScreen('login'); setPassword(''); setCurrentPassword(''); setNotice('Vous êtes déconnecté.');
   });
 
@@ -413,13 +503,27 @@ export function AuthFlow({ colors }: Props) {
       communityNotifications,
       onboardingStep: step + 1,
     });
+    if (session?.user) {
+      const snapshot: OfflineSessionSnapshot = {
+        user: {
+          id: session.user.id,
+          name: name.trim() || session.user.name,
+          email: email.trim().toLowerCase() || session.user.email,
+          emailVerified: Boolean(session.user.emailVerified),
+        },
+        profile,
+        savedAt: new Date().toISOString(),
+      };
+      setOfflineSnapshot(snapshot);
+      void saveOfflineSession(snapshot);
+    }
     if (step < 4) setStep(step + 1);
     else { setProfileCompleted(profile.onboardingCompleted); go('home'); }
   });
 
-  if (checking || sessionPending || restoreError) {
+  if (!offlineChecked || (!offlineSnapshot && (checking || sessionPending || restoreError))) {
     return <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}><View style={[styles.auth, { padding: 24 }]}>
-      {checking || sessionPending ? <><ActivityIndicator color={colors.action} size="large" /><Text style={[styles.intro, body, { textAlign: 'center', marginTop: 16 }]}>Retrouvons votre espace…</Text></> : <>
+      {!offlineChecked || checking || sessionPending ? <><ActivityIndicator color={colors.action} size="large" /><Text style={[styles.intro, body, { textAlign: 'center', marginTop: 16 }]}>Retrouvons votre espace…</Text></> : <>
         <Text style={[styles.title, heading]}>Connexion au service</Text><Text style={[styles.intro, body]}>{restoreError}</Text>
         {button('Réessayer', () => setRestoreRevision(value => value + 1))}{link('Se déconnecter', signOut, 'critical')}
         {error ? <Text accessibilityRole="alert" style={[styles.error, heading]}>{error}</Text> : null}
@@ -431,7 +535,7 @@ export function AuthFlow({ colors }: Props) {
     const isVerify = screen === 'verify';
     const isChange = screen === 'change-password';
     return <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+      <KeyboardAvoidingContainer style={styles.flex}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
           <View style={styles.auth}>
             <Pressable accessibilityRole="button" accessibilityLabel="Retour" disabled={busy} onPress={() => { setPassword(''); setCurrentPassword(''); go(session?.user && profileCompleted ? 'home' : 'login'); }} style={styles.back}><ArrowLeft size={24} color={colors.text} /></Pressable>
@@ -447,20 +551,22 @@ export function AuthFlow({ colors }: Props) {
             {(screen === 'reset' || isVerify) && link('Recevoir un nouveau code', () => sendCode(isVerify ? 'email-verification' : 'forget-password'))}
           </View>
         </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardAvoidingContainer>
     </SafeAreaView>;
   }
 
   if (screen === 'home') {
+    const resolvedUserId = session?.user.id ?? offlineSnapshot?.user.id ?? 'device';
+    const resolvedVerified = Boolean(session?.user.emailVerified ?? offlineSnapshot?.user.emailVerified);
     return (
       <HomeScreen
-        key={session?.user.id}
-        readerId={session?.user.id ?? 'device'}
+        key={resolvedUserId}
+        readerId={resolvedUserId}
         onSignOut={signOut}
         onChangePassword={() => { setPassword(''); setCurrentPassword(''); go('change-password'); }}
         onEditProfile={() => { setStep(0); go('onboarding'); }}
         onVerifyEmail={() => go('verify')}
-        emailVerified={Boolean(session?.user.emailVerified)}
+        emailVerified={resolvedVerified}
         busy={busy}
         accountError={error}
         photoHeaders={avatarHeaders}
@@ -487,7 +593,7 @@ export function AuthFlow({ colors }: Props) {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
       <FiligraneWatermark opacity={0.15} />
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+      <KeyboardAvoidingContainer style={styles.flex}>
         <ScrollView key={screen + step} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content, screen === 'onboarding' && styles.onboardingContent]}>
           {screen === 'login' || screen === 'register' ? (
             <View style={styles.auth}>
@@ -711,7 +817,7 @@ export function AuthFlow({ colors }: Props) {
             {(step === 0 || step === 1 || step === 3) && link('Passer cette étape', next)}
           </View>
         )}
-      </KeyboardAvoidingView>
+      </KeyboardAvoidingContainer>
     </SafeAreaView>
   );
 }
