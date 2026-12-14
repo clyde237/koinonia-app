@@ -44,7 +44,7 @@ import type { BreakfastItem } from '../data/breakfasts';
 import { BreakfastVideoPlayer, type BreakfastPlayback } from './BreakfastVideoPlayer';
 import { BreakfastCardActions } from './BreakfastCardActions';
 import type { DownloadRequest } from './DownloadModal';
-import { breakfastLoadingLabel, formatBreakfastShare, getBreakfastArchive, hasBreakfastVideo } from '../lib/breakfast-api';
+import { breakfastLoadingLabel, formatBreakfastShare, getBreakfastArchive, hasBreakfastVideo, resolveActiveVideoBreakfast } from '../lib/breakfast-api';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 
@@ -62,6 +62,8 @@ type Props = {
   unreadNotifCount?: number;
   initialTab?: 'watch' | 'read';
   initialBreakfastId?: string;
+  watchingId?: string;
+  onWatchingIdChange?: (id?: string) => void;
   navHeight?: number;
   onDetailOpenChange?: (open: boolean) => void;
 };
@@ -148,6 +150,8 @@ export function BreakfastsScreen({
   unreadNotifCount,
   initialTab = 'watch',
   initialBreakfastId,
+  watchingId: controlledWatchingId,
+  onWatchingIdChange,
   navHeight = 80,
   onDetailOpenChange,
 }: Props) {
@@ -163,10 +167,18 @@ export function BreakfastsScreen({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState('Tous');
   const [readingId, setReadingId] = useState(initialTab === 'read' ? initialBreakfastId : undefined);
-  const [watchingId, setWatchingId] = useState(initialTab === 'watch' ? initialBreakfastId : undefined);
-  const playingBreakfast = breakfasts.find(item => item.id === watchingId && hasBreakfastVideo(item))
-    ?? (hasBreakfastVideo(dailyBreakfast) ? dailyBreakfast : breakfasts.find(hasBreakfastVideo))
-    ?? dailyBreakfast;
+  const [localWatchingId, setLocalWatchingId] = useState(initialTab === 'watch' ? initialBreakfastId : undefined);
+  const isControlledWatching = onWatchingIdChange !== undefined;
+  const watchingId = isControlledWatching ? controlledWatchingId : localWatchingId;
+  const setWatchingId = (nextId?: string) => {
+    const normalized = nextId && nextId === dailyBreakfast?.id ? undefined : nextId;
+    if (isControlledWatching) {
+      onWatchingIdChange(normalized);
+    } else {
+      setLocalWatchingId(normalized);
+    }
+  };
+  const playingBreakfast = resolveActiveVideoBreakfast(breakfasts, dailyBreakfast, watchingId);
   const readingBreakfast = watchingId && playingBreakfast && playingBreakfast.format !== 'video' ? playingBreakfast
     : dailyBreakfast && dailyBreakfast.format !== 'video' ? dailyBreakfast
     : breakfasts.find(item => item.format !== 'video') ?? dailyBreakfast;
@@ -239,7 +251,7 @@ export function BreakfastsScreen({
     || filteredBreakfasts.some(item => item.id === heroBreakfast?.id)
   );
 
-  const archiveBreakfasts = getBreakfastArchive(filteredBreakfasts, activeMode === 'watch' ? dailyBreakfast?.id : heroBreakfast?.id);
+  const archiveBreakfasts = getBreakfastArchive(filteredBreakfasts, heroBreakfast?.id);
 
   const handleShare = async (item: BreakfastItem) => {
     try {
@@ -279,7 +291,12 @@ export function BreakfastsScreen({
                 accessibilityRole="tab"
                 accessibilityLabel="Mode vidéo"
                 accessibilityState={{ selected: activeMode === 'watch' }}
-                onPress={() => setActiveMode('watch')}
+                onPress={() => {
+                  setActiveMode('watch');
+                  if (hasBreakfastVideo(selectedBreakfast)) {
+                    setWatchingId(selectedBreakfast.id);
+                  }
+                }}
                 style={[
                   s.detailSegmentTab,
                   activeMode === 'watch' && s.detailSegmentTabActive,
@@ -629,7 +646,7 @@ export function BreakfastsScreen({
                       <View style={s.heroTopRow}>
                         <View style={s.dailyBadge}>
                           <Text style={s.dailyBadgeText}>
-                            {heroBreakfast.id === dailyBreakfast?.id ? 'Breakfast du jour' : 'Dernière publication'}
+                            {heroBreakfast.id === dailyBreakfast?.id ? 'Breakfast du jour' : 'Publication sélectionnée'}
                           </Text>
                         </View>
                         <View style={s.heroDuration}>
@@ -660,7 +677,9 @@ export function BreakfastsScreen({
               <Text accessibilityRole="header" style={s.archiveTitle}>
                 {searchQuery.trim()
                   ? `Résultats (${archiveBreakfasts.length})`
-                  : 'Breakfasts précédents'}
+                  : dailyBreakfast && archiveBreakfasts.some(item => item.id === dailyBreakfast.id)
+                    ? 'Breakfast du jour et précédents'
+                    : 'Breakfasts précédents'}
               </Text>
               {searchQuery.trim().length > 0 && (
                 <Pressable
@@ -762,8 +781,13 @@ export function BreakfastsScreen({
 
                   {/* Informations texte */}
                   <View style={s.cardInfo}>
-                    {!!(item.date || item.scriptureRef) && (
+                    {(!!(item.date || item.scriptureRef) || (dailyBreakfast && item.id === dailyBreakfast.id)) && (
                       <View style={s.cardMetaRow}>
+                        {dailyBreakfast && item.id === dailyBreakfast.id && (
+                          <View style={s.dailyListBadge}>
+                            <Text style={s.dailyListBadgeText}>Breakfast du jour</Text>
+                          </View>
+                        )}
                         {!!item.date && <Text style={s.cardDate}>{item.date}</Text>}
                         {!!item.scriptureRef && <Text style={s.cardScripture}>{item.scriptureRef}</Text>}
                       </View>
@@ -1047,8 +1071,20 @@ function createBreakfastStyles(c: ThemeColors, isDark: boolean) {
   },
   cardMetaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
+  },
+  dailyListBadge: {
+    backgroundColor: isDark ? 'rgba(84, 221, 208, 0.16)' : c.mint,
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  dailyListBadgeText: {
+    fontFamily: fonts.heading,
+    fontSize: 10,
+    color: c.action,
   },
   cardDate: {
     fontFamily: fonts.medium,

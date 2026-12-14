@@ -49,6 +49,7 @@ import {
   getNextBreakfastRefreshDelayMs,
   hasBreakfastVideo,
   loadBreakfastCatalogue,
+  resolveActiveVideoBreakfast,
 } from '../lib/breakfast-api';
 import { BreakfastVideoPlayer, useBreakfastPlayer } from './BreakfastVideoPlayer';
 import { BreakfastCardActions } from './BreakfastCardActions';
@@ -224,6 +225,7 @@ export function HomeScreen(props: Props) {
   const [bibleOpening, setBibleOpening] = useState<{ revision: number; passage?: BiblePassage }>({ revision: 0 });
   const bibleFontEdited = useRef(false);
   const [selectedBreakfastId, setSelectedBreakfastId] = useState<string | undefined>(undefined);
+  const [watchingBreakfastId, setWatchingBreakfastId] = useState<string | undefined>(undefined);
   const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(undefined);
   const [breakfastInitialTab, setBreakfastInitialTab] = useState<'watch' | 'read'>('watch');
   const [isDetailOpen, setIsDetailOpen] = useState(false);
@@ -252,10 +254,24 @@ export function HomeScreen(props: Props) {
   breakfastNotificationsRef.current = props.breakfastNotifications;
   const pushStatus = useBreakfastPushStatus();
   const playback = useBreakfastPlayer();
-  const hasDailyVideo = hasBreakfastVideo(fullDailyBreakfast);
-  const recentBreakfasts = fullDailyBreakfast
-    ? breakfasts.filter(item => item.id !== fullDailyBreakfast.id).slice(0, 3)
-    : [];
+  const selectWatchingBreakfast = (nextId?: string) => {
+    const normalized = nextId && nextId !== fullDailyBreakfast?.id ? nextId : undefined;
+    if (!normalized && fullDailyBreakfast && !hasBreakfastVideo(fullDailyBreakfast)) {
+      playback.player.pause();
+    }
+    setWatchingBreakfastId(normalized);
+  };
+  const activeVideoBreakfast = watchingBreakfastId
+    ? resolveActiveVideoBreakfast(breakfasts, fullDailyBreakfast, watchingBreakfastId)
+    : undefined;
+  const homeHeroBreakfast = activeVideoBreakfast ?? fullDailyBreakfast;
+  const isPlayingArchiveOnHome = Boolean(
+    homeHeroBreakfast && fullDailyBreakfast && homeHeroBreakfast.id !== fullDailyBreakfast.id,
+  );
+  const hasHeroVideo = hasBreakfastVideo(homeHeroBreakfast);
+  const recentBreakfasts = homeHeroBreakfast
+    ? breakfasts.filter(item => item.id !== homeHeroBreakfast.id).slice(0, 3)
+    : breakfasts.slice(0, 3);
 
   const syncCommunities = useCallback((isPull = false) => {
     communitiesRequest.current?.abort();
@@ -419,6 +435,7 @@ export function HomeScreen(props: Props) {
     }
     if (item.targetScreen) {
       if (item.targetScreen === 'breakfasts') {
+        setWatchingBreakfastId(undefined);
         setSelectedBreakfastId(undefined);
         setBreakfastInitialTab('watch');
       } else if (item.targetScreen === 'groups') {
@@ -474,12 +491,12 @@ export function HomeScreen(props: Props) {
     }
   };
 
-  const shareDailyBreakfast = async () => {
-    if (!fullDailyBreakfast) return;
+  const shareHeroBreakfast = async () => {
+    if (!homeHeroBreakfast) return;
     try {
       await Share.share({
-        title: fullDailyBreakfast.title,
-        message: formatBreakfastShare(fullDailyBreakfast),
+        title: homeHeroBreakfast.title,
+        message: formatBreakfastShare(homeHeroBreakfast),
       });
     } catch {
       Alert.alert('Partage indisponible', 'Veuillez réessayer dans un instant.');
@@ -487,6 +504,9 @@ export function HomeScreen(props: Props) {
   };
 
   const openBreakfast = (item: Breakfast | BreakfastItem, mode: 'read' | 'watch') => {
+    if (mode === 'watch') {
+      selectWatchingBreakfast(item.id);
+    }
     setSelectedBreakfastId(item.id);
     setBreakfastInitialTab(mode);
     setCurrentScreen('breakfasts');
@@ -567,22 +587,22 @@ export function HomeScreen(props: Props) {
               </Text>
             </View>
 
-            <View style={[s.hero, !hasDailyVideo && { minHeight: compact ? 240 : 256 }]}>
-              {fullDailyBreakfast ? (
-                hasDailyVideo ? (
+            <View style={[s.hero, !hasHeroVideo && { minHeight: compact ? 240 : 256 }]}>
+              {homeHeroBreakfast ? (
+                hasHeroVideo ? (
                   <BreakfastVideoPlayer
-                    key={fullDailyBreakfast.id}
-                    breakfast={fullDailyBreakfast}
+                    key={homeHeroBreakfast.id}
+                    breakfast={homeHeroBreakfast}
                     playback={playback}
-                    onRead={fullDailyBreakfast.format === 'video' ? undefined : () => openBreakfast(fullDailyBreakfast, 'read')}
-                    onShare={shareDailyBreakfast}
-                    onDownload={() => setDownloadRequest({ item: fullDailyBreakfast, mode: 'all' })}
+                    onRead={homeHeroBreakfast.format === 'video' ? undefined : () => openBreakfast(homeHeroBreakfast, 'read')}
+                    onShare={shareHeroBreakfast}
+                    onDownload={() => setDownloadRequest({ item: homeHeroBreakfast, mode: 'all' })}
                   />
                 ) : (
                   <>
-                    {(fullDailyBreakfast.readingImage ?? fullDailyBreakfast.image) && (
+                    {(homeHeroBreakfast.readingImage ?? homeHeroBreakfast.image) && (
                       <Image
-                        source={fullDailyBreakfast.readingImage ?? fullDailyBreakfast.image}
+                        source={homeHeroBreakfast.readingImage ?? homeHeroBreakfast.image}
                         resizeMode="cover"
                         style={[StyleSheet.absoluteFill, s.coverImage]}
                       />
@@ -590,16 +610,20 @@ export function HomeScreen(props: Props) {
                     <LinearGradient colors={['rgba(17,26,42,0.12)', 'rgba(13,27,29,0.45)', 'rgba(8,23,24,0.96)']} locations={[0, 0.3, 1]} style={[StyleSheet.absoluteFill, s.coverImage]} />
                     <FlameWatermark />
                     <View style={s.heroContent}>
-                      <View style={s.dailyBadge}><Text style={s.dailyBadgeText}>Breakfast du jour</Text></View>
+                      <View style={s.dailyBadge}>
+                        <Text style={s.dailyBadgeText}>
+                          {isPlayingArchiveOnHome ? 'Lecture en cours' : 'Breakfast du jour'}
+                        </Text>
+                      </View>
                       <View style={s.heroSpacer} />
                       <Text accessibilityRole="header" textBreakStrategy="balanced" lineBreakStrategyIOS="push-out" style={[s.heroTitle, compact && s.heroTitleCompact]}>
-                        {fullDailyBreakfast.title}
+                        {homeHeroBreakfast.title}
                       </Text>
-                      <View style={s.duration}><Clock3 size={17} color="white" strokeWidth={1.5} /><Text style={s.heroMeta}>{fullDailyBreakfast.readTime}</Text></View>
+                      <View style={s.duration}><Clock3 size={17} color="white" strokeWidth={1.5} /><Text style={s.heroMeta}>{homeHeroBreakfast.readTime}</Text></View>
                       <BreakfastCardActions
-                        onRead={() => openBreakfast(fullDailyBreakfast, 'read')}
-                        onShare={shareDailyBreakfast}
-                        onDownload={() => setDownloadRequest({ item: fullDailyBreakfast, mode: 'all' })}
+                        onRead={() => openBreakfast(homeHeroBreakfast, 'read')}
+                        onShare={shareHeroBreakfast}
+                        onDownload={() => setDownloadRequest({ item: homeHeroBreakfast, mode: 'all' })}
                       />
                     </View>
                   </>
@@ -653,6 +677,21 @@ export function HomeScreen(props: Props) {
               )}
             </View>
 
+            {isPlayingArchiveOnHome && fullDailyBreakfast && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Revenir au Breakfast du jour : ${fullDailyBreakfast.title}`}
+                onPress={() => selectWatchingBreakfast(undefined)}
+                style={({ pressed }) => [s.dailySwitchBar, s.softShadow, pressed && s.pressed]}
+              >
+                <View style={s.grow}>
+                  <Text style={s.dailySwitchEyebrow}>Breakfast du jour</Text>
+                  <Text numberOfLines={1} style={s.dailySwitchTitle}>{fullDailyBreakfast.title}</Text>
+                </View>
+                <Text style={s.dailySwitchAction}>Ouvrir</Text>
+              </Pressable>
+            )}
+
             <View style={[s.verseCard, s.softShadow]}>
               <View style={s.verseHeader}>
                 <Text accessibilityRole="header" style={s.sectionTitle}>Verset du jour</Text>
@@ -682,6 +721,11 @@ export function HomeScreen(props: Props) {
                       {item.image && <Image source={item.image} style={[StyleSheet.absoluteFill, s.coverImage]} resizeMode="cover" />}
                       <LinearGradient pointerEvents="none" colors={['rgba(17,26,42,0.02)', 'rgba(8,23,24,0.92)']} style={StyleSheet.absoluteFill} />
                       <View style={s.recentContent}>
+                        {fullDailyBreakfast && item.id === fullDailyBreakfast.id && (
+                          <View style={s.recentDailyBadge}>
+                            <Text style={s.recentDailyBadgeText}>Du jour</Text>
+                          </View>
+                        )}
                         <View style={s.formatIcon}>{hasBreakfastVideo(item) ? <CirclePlay size={30} color="white" strokeWidth={1.5} /> : <BookOpen size={22} color="white" strokeWidth={1.5} />}</View>
                         <Text style={s.recentTitle}>{item.title}</Text>
                       </View>
@@ -771,6 +815,8 @@ export function HomeScreen(props: Props) {
             unreadNotifCount={unreadNotifCount}
             initialTab={breakfastInitialTab}
             initialBreakfastId={selectedBreakfastId}
+            watchingId={watchingBreakfastId}
+            onWatchingIdChange={selectWatchingBreakfast}
             navHeight={navHeight}
             onDetailOpenChange={setIsDetailOpen}
           />
@@ -851,7 +897,7 @@ export function HomeScreen(props: Props) {
           } else if (tab === 'breakfasts') {
             syncBreakfasts(false);
             setSelectedBreakfastId(undefined);
-            setBreakfastInitialTab(fullDailyBreakfast && !hasDailyVideo ? 'read' : 'watch');
+            setBreakfastInitialTab(homeHeroBreakfast && !hasHeroVideo ? 'read' : 'watch');
             setCurrentScreen('breakfasts');
           } else if (tab === 'groups') {
             syncCommunities(false);
@@ -1019,6 +1065,10 @@ function createStyles(c: ThemeColors, isDark: boolean) {
   welcomeTitle: { fontFamily: fonts.bold, fontSize: 24, lineHeight: 31, letterSpacing: -0.6, color: c.text },
   welcomeTitleCompact: { fontSize: 22, lineHeight: 29 },
   hero: { borderRadius: 32, overflow: 'hidden', backgroundColor: '#243D3A' },
+  dailySwitchBar: { marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 18, backgroundColor: c.surface, borderWidth: 1, borderColor: isDark ? c.moonlightBorder : '#F0ECE5' },
+  dailySwitchEyebrow: { fontFamily: fonts.heading, fontSize: 10, lineHeight: 14, color: c.action, textTransform: 'uppercase', letterSpacing: 0.4 },
+  dailySwitchTitle: { fontFamily: fonts.heading, fontSize: 13, lineHeight: 19, color: c.text },
+  dailySwitchAction: { fontFamily: fonts.heading, fontSize: 12, lineHeight: 18, color: c.action },
   heroContent: { flex: 1, padding: 20 }, heroSpacer: { minHeight: 24, flex: 1 },
   dailyBadge: { alignSelf: 'flex-start', backgroundColor: c.action, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20 },
   dailyBadgeText: { color: isDark ? c.onHeroAction : 'white', fontFamily: fonts.heading, fontSize: 12, lineHeight: 17 },
@@ -1036,6 +1086,8 @@ function createStyles(c: ThemeColors, isDark: boolean) {
   textAction: { minHeight: 48, justifyContent: 'center', paddingLeft: 4, flexShrink: 0, marginVertical: -8 }, link: { fontFamily: fonts.heading, color: c.action, fontSize: 12, lineHeight: 18 },
   recentCard: { borderRadius: 18, overflow: 'hidden', backgroundColor: isDark ? c.surfaceRaised : c.text },
   recentContent: { minHeight: 136, flexGrow: 1, justifyContent: 'flex-end', padding: 12 },
+  recentDailyBadge: { alignSelf: 'flex-start', backgroundColor: c.action, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2, marginBottom: 'auto' },
+  recentDailyBadgeText: { fontFamily: fonts.heading, fontSize: 10, lineHeight: 14, color: isDark ? c.onHeroAction : 'white' },
   formatIcon: { alignSelf: 'center', minHeight: 44, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
   recentTitle: { fontFamily: fonts.heading, fontSize: 13, lineHeight: 18, color: 'white' },
   communityCard: { borderRadius: 24, backgroundColor: c.surface, borderWidth: 1, borderColor: isDark ? c.moonlightBorder : '#F0ECE5', paddingHorizontal: 12 },

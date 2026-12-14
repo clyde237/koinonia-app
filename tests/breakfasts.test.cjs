@@ -649,3 +649,51 @@ test('app.json configures Koinonia splash screen and BreakfastDefaultBackdrop sw
   assert.match(backdropSrc, /#FFFFFF/);
   assert.match(backdropSrc, /#101D28/);
 });
+
+test('selecting an older Breakfast keeps it active across screens and keeps today in the Breakfasts list', async () => {
+  const { getBreakfastArchive, resolveActiveVideoBreakfast } = require('../lib/breakfast-api.ts');
+  const today = { ...fixture, id: 'today', videoUrl: 'https://example.test/today.mp4' };
+  const dec12 = { ...fixture, id: 'dec-12', videoUrl: 'https://example.test/dec-12.mp4' };
+  const dec11 = { ...fixture, id: 'dec-11', videoUrl: 'https://example.test/dec-11.mp4' };
+  const items = [today, dec12, dec11];
+
+  // État initial : le Breakfast du jour est affiché, les anciens sont dans la liste
+  const initialHero = resolveActiveVideoBreakfast(items, today, undefined);
+  assert.equal(initialHero.id, 'today');
+  assert.deepEqual(getBreakfastArchive(items, initialHero.id).map(i => i.id), ['dec-12', 'dec-11']);
+
+  // L'utilisateur sélectionne l'ancien Breakfast du 12 déc : le Breakfast du jour redevient sélectionnable dans la liste
+  const selectedHero = resolveActiveVideoBreakfast(items, today, 'dec-12');
+  assert.equal(selectedHero.id, 'dec-12');
+  assert.deepEqual(getBreakfastArchive(items, selectedHero.id).map(i => i.id), ['today', 'dec-11']);
+
+  // Au retour sur l'accueil, la lecture reste sur dec-12 sans relancer automatiquement today
+  let replacements = 0;
+  const player = {
+    currentTime: 0,
+    playing: false,
+    async replaceAsync() { replacements++; this.currentTime = 0; },
+    play() { this.playing = true; },
+    pause() { this.playing = false; },
+  };
+  const load = createBreakfastPlayback(player);
+  await load({ id: 'today', uri: today.videoUrl });
+  await load({ id: 'dec-12', uri: dec12.videoUrl });
+  player.currentTime = 42;
+  const heroOnReturnHome = resolveActiveVideoBreakfast(items, today, 'dec-12');
+  await load({ id: heroOnReturnHome.id, uri: heroOnReturnHome.videoUrl });
+  assert.equal(replacements, 2);
+  assert.equal(player.currentTime, 42);
+  assert.equal(player.playing, true);
+
+  // Repli si la vidéo sélectionnée disparaît du catalogue : retour propre sur today
+  const fallbackHero = resolveActiveVideoBreakfast([today, dec11], today, 'dec-12');
+  assert.equal(fallbackHero.id, 'today');
+
+  // Vérification du câblage dans BreakfastsScreen et HomeScreen
+  const breakfastsSrc = fs.readFileSync(path.join(__dirname, '../components/BreakfastsScreen.tsx'), 'utf8');
+  const homeSrc = fs.readFileSync(path.join(__dirname, '../components/HomeScreen.tsx'), 'utf8');
+  assert.match(breakfastsSrc, /getBreakfastArchive\(filteredBreakfasts,\s*heroBreakfast\?\.id\)/);
+  assert.match(homeSrc, /watchingId=\{watchingBreakfastId\}/);
+  assert.match(homeSrc, /onWatchingIdChange=\{selectWatchingBreakfast\}/);
+});
