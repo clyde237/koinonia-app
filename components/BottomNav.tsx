@@ -3,16 +3,16 @@ import { memo, useMemo, type ComponentProps } from 'react';
 import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
-import { BookOpen, CirclePlay, Home, Settings, Users } from 'lucide-react-native';
+import { BookOpen, CirclePlay, Home, LayoutGrid, Settings } from 'lucide-react-native';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 
-export type NavTabId = 'home' | 'breakfasts' | 'groups' | 'bible' | 'settings';
+export type NavTabId = 'home' | 'breakfasts' | 'more' | 'bible' | 'settings';
 
 export const NAV_TABS = [
   { id: 'home', label: 'Accueil', icon: Home },
   { id: 'breakfasts', label: 'Breakfasts', icon: CirclePlay },
-  { id: 'groups', label: 'Groupes', icon: Users },
+  { id: 'more', label: 'Plus', icon: LayoutGrid },
   { id: 'bible', label: 'Bible', icon: BookOpen },
   { id: 'settings', label: 'Réglages', icon: Settings },
 ] as const;
