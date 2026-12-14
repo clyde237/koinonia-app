@@ -19,7 +19,6 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
 import {
   ArrowLeft,
   BookOpen,
@@ -32,7 +31,6 @@ import {
   Music,
   Search,
   Share2,
-  Sparkles,
   X,
 } from 'lucide-react-native';
 import {
@@ -49,10 +47,12 @@ import {
   type Testament,
 } from '../data/bible';
 import { loadBibleHighlights, loadBiblePosition, saveBibleHighlights, saveBiblePosition } from '../lib/bible-library';
+import { type Cantique } from '../data/cantiques';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 import { AppHeader } from './AppHeader';
 import { BibleSearch } from './BibleSearch';
+import { CantiquesTab } from './CantiquesTab';
 import { FiligraneWatermark } from './FiligraneWatermark';
 
 export type FontSizeMode = 'small' | 'medium' | 'large' | 'xlarge';
@@ -103,6 +103,7 @@ export function BibleScreen({
   const gutter = compact ? 16 : 20;
 
   const [activeTab, setActiveTab] = useState<'bible' | 'cantiques'>('bible');
+  const [selectedCantique, setSelectedCantique] = useState<Cantique | null>(null);
   const [passage, setPassage] = useState<BiblePassage | undefined>(initialPassage);
   const [loadedChapter, setLoadedChapter] = useState<LoadedChapter>();
   const [failedChapter, setFailedChapter] = useState<string>();
@@ -178,7 +179,7 @@ export function BibleScreen({
     return () => { active = false; };
   }, [chapterKey, currentBook, hasPassage, readerId, retry, selectedBookId, selectedChapter]);
 
-  const detailOpen = isPickerOpen || isSearchVisible || selectedVerses.length > 0 || activeTab === 'cantiques';
+  const detailOpen = isPickerOpen || isSearchVisible || selectedVerses.length > 0 || (activeTab === 'cantiques' && selectedCantique !== null);
   useEffect(() => {
     onDetailOpenChange?.(detailOpen);
     return () => onDetailOpenChange?.(false);
@@ -192,6 +193,7 @@ export function BibleScreen({
   const goBack = () => {
     if (isSearchVisible) setIsSearchVisible(false);
     else if (selectedVerses.length) setSelectedVerses([]);
+    else if (activeTab === 'cantiques' && selectedCantique) setSelectedCantique(null);
     else if (activeTab === 'cantiques') setActiveTab('bible');
     else if (onBack) onBack();
     else return false;
@@ -201,7 +203,7 @@ export function BibleScreen({
   useEffect(() => {
     const handler = BackHandler.addEventListener('hardwareBackPress', goBack);
     return () => handler.remove();
-  }, [isSearchVisible, selectedVerses.length, activeTab, onBack]);
+  }, [isSearchVisible, selectedVerses.length, activeTab, selectedCantique, onBack]);
 
   const openPassage = (target: BiblePassage) => {
     scrollTarget.current = target.verse;
@@ -209,6 +211,7 @@ export function BibleScreen({
     if (!target.verse) scrollRef.current?.scrollTo({ y: 0, animated: false });
     setPassage(target);
     setActiveTab('bible');
+    setSelectedCantique(null);
     setSelectedVerses([]);
     setNotice(undefined);
     setIsSearchVisible(false);
@@ -438,7 +441,7 @@ export function BibleScreen({
 
           <Pressable
             accessibilityRole="tab"
-            accessibilityLabel="Onglet Cantiques, bientôt disponible"
+            accessibilityLabel="Onglet Cantiques, Sur les ailes de la foi"
             accessibilityState={{ selected: activeTab === 'cantiques' }}
             onPress={() => { setActiveTab('cantiques'); setIsSearchVisible(false); setSelectedVerses([]); }}
             style={({ pressed }) => [
@@ -451,9 +454,6 @@ export function BibleScreen({
             <Text style={[s.tabLabel, activeTab === 'cantiques' && s.tabLabelActive]}>
               Cantiques
             </Text>
-            <View style={s.upcomingBadge}>
-              <Text style={s.upcomingBadgeText}>Bientôt</Text>
-            </View>
           </Pressable>
         </View>
       </View>
@@ -650,88 +650,17 @@ export function BibleScreen({
           </View>
         </ScrollView>
       ) : (
-        /* TAB 2: CANTIQUES (À VENIR) */
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={[
-            s.scrollContent,
-            { paddingHorizontal: gutter, paddingBottom: navHeight + Math.max(insets.bottom, 16) + 72 },
-          ]}
-        >
-          {/* Hero Banner for Cantiques */}
-          <View style={[s.cantiquesHero, s.cardShadow]}>
-            <LinearGradient
-              colors={['#0F3835', '#006B65']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={s.cantiquesHeroGradient}
-            >
-              <View style={s.cantiquesHeroHeader}>
-                <View style={s.cantiquesIconBubble}>
-                  <Music size={28} color="white" strokeWidth={1.5} />
-                </View>
-                <View style={s.cantiquesTag}>
-                  <Sparkles size={13} color={c.amber} strokeWidth={1.5} />
-                  <Text style={s.cantiquesTagText}>Prochainement</Text>
-                </View>
-              </View>
-
-              <Text style={s.cantiquesHeroTitle}>Recueil de Cantiques</Text>
-              <Text style={s.cantiquesHeroSubtitle}>
-                Chants d’assemblée, louanges, hymnes spirituels et adorations pour nourrir votre intimité avec le Seigneur.
-              </Text>
-            </LinearGradient>
-          </View>
-
-          {/* Features Preview Card */}
-          <View style={[s.cantiquesFeaturesCard, s.cardShadow]}>
-            <Text style={s.cantiquesSectionTitle}>Ce qui arrive dans Koinonia :</Text>
-
-            <View style={s.featureItem}>
-              <View style={s.featureIconBox}>
-                <Text style={s.featureItemBullet}>1</Text>
-              </View>
-              <View style={s.featureTextBox}>
-                <Text style={s.featureTitle}>Paroles intégrales et numérotées</Text>
-                <Text style={s.featureDesc}>
-                  Accédez instantanément aux chants par leurs numéros traditionnels ou leurs titres (Sur les Ailes de la Foi, Chants de Victoire, etc.).
-                </Text>
-              </View>
-            </View>
-
-            <View style={s.featureItem}>
-              <View style={s.featureIconBox}>
-                <Text style={s.featureItemBullet}>2</Text>
-              </View>
-              <View style={s.featureTextBox}>
-                <Text style={s.featureTitle}>Recherche instantanée et thématique</Text>
-                <Text style={s.featureDesc}>
-                  Trouvez des chants par thèmes : Adoration, Foi et confiance, Combat de la prière, Grâce et Sang de Jésus.
-                </Text>
-              </View>
-            </View>
-
-            <View style={s.featureItem}>
-              <View style={s.featureIconBox}>
-                <Text style={s.featureItemBullet}>3</Text>
-              </View>
-              <View style={s.featureTextBox}>
-                <Text style={s.featureTitle}>Partage dans vos communautés</Text>
-                <Text style={s.featureDesc}>
-                  Partagez les paroles d’un cantique directement au sein de vos groupes de prière et d’intercession.
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Devotional Note */}
-          <View style={s.devotionalQuoteBox}>
-            <Text style={s.devotionalQuoteText}>
-              « Entretenez-vous par des psaumes, par des hymnes, et par des cantiques spirituels, chantant et célébrant de tout votre cœur les louanges du Seigneur. »
-            </Text>
-            <Text style={s.devotionalQuoteRef}>Éphésiens 5.19</Text>
-          </View>
-        </ScrollView>
+        /* TAB 2: CANTIQUES SAF */
+        <CantiquesTab
+          selectedCantique={selectedCantique}
+          onSelectCantique={setSelectedCantique}
+          onOpenBiblePassage={openPassage}
+          gutter={gutter}
+          compact={compact}
+          navHeight={navHeight}
+          bottomInset={insets.bottom}
+          fontMetrics={BIBLE_FONT_SIZES[fontSizeMode]}
+        />
       )}
 
       {/* MODAL: BOOK & CHAPTER PICKER */}
@@ -1017,17 +946,6 @@ function createBibleStyles(c: ThemeColors, isDark: boolean) {
   tabLabelActive: {
     color: c.action,
     fontFamily: fonts.bold,
-  },
-  upcomingBadge: {
-    backgroundColor: c.amber,
-    paddingHorizontal: 5,
-    paddingVertical: 1.5,
-    borderRadius: 5,
-  },
-  upcomingBadgeText: {
-    fontFamily: fonts.bold,
-    fontSize: 9,
-    color: '#3B2900',
   },
 
   /* Content */
@@ -1320,128 +1238,6 @@ function createBibleStyles(c: ThemeColors, isDark: boolean) {
   },
   chapterNavFooterBtnTextPrimary: {
     color: 'white',
-  },
-
-  /* Cantiques Tab Screen */
-  cantiquesHero: {
-    borderRadius: 22,
-    overflow: 'hidden',
-    marginBottom: 18,
-  },
-  cantiquesHeroGradient: {
-    padding: 22,
-  },
-  cantiquesHeroHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-  },
-  cantiquesIconBubble: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cantiquesTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(0,0,0,0.25)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 20,
-  },
-  cantiquesTagText: {
-    fontFamily: fonts.bold,
-    fontSize: 11,
-    color: c.amber,
-  },
-  cantiquesHeroTitle: {
-    fontFamily: fonts.bold,
-    fontSize: 26,
-    lineHeight: 32,
-    color: 'white',
-    marginBottom: 8,
-  },
-  cantiquesHeroSubtitle: {
-    fontFamily: fonts.body,
-    fontSize: 14,
-    lineHeight: 22,
-    color: '#DCECE9',
-  },
-
-  cantiquesFeaturesCard: {
-    backgroundColor: c.surface,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: c.divider,
-    padding: 20,
-    marginBottom: 16,
-  },
-  cantiquesSectionTitle: {
-    fontFamily: fonts.bold,
-    fontSize: 16,
-    color: c.text,
-    marginBottom: 16,
-  },
-  featureItem: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 14,
-    marginBottom: 16,
-  },
-  featureIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: c.mint,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  featureItemBullet: {
-    fontFamily: fonts.bold,
-    fontSize: 14,
-    color: c.action,
-  },
-  featureTextBox: {
-    flex: 1,
-  },
-  featureTitle: {
-    fontFamily: fonts.bold,
-    fontSize: 14,
-    color: c.text,
-    marginBottom: 3,
-  },
-  featureDesc: {
-    fontFamily: fonts.body,
-    fontSize: 12,
-    lineHeight: 18,
-    color: c.muted,
-  },
-
-  devotionalQuoteBox: {
-    backgroundColor: '#F3EFE6',
-    borderRadius: 16,
-    padding: 18,
-    borderLeftWidth: 4,
-    borderLeftColor: c.amber,
-  },
-  devotionalQuoteText: {
-    fontFamily: fonts.heading,
-    fontSize: 13,
-    lineHeight: 20,
-    fontStyle: 'italic',
-    color: '#4B3F2F',
-    marginBottom: 6,
-  },
-  devotionalQuoteRef: {
-    fontFamily: fonts.bold,
-    fontSize: 12,
-    color: '#8A6D3B',
-    textAlign: 'right',
   },
 
   /* MODAL: Book & Chapter Picker */
