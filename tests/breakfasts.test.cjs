@@ -697,3 +697,42 @@ test('selecting an older Breakfast keeps it active across screens and keeps toda
   assert.match(homeSrc, /watchingId=\{watchingBreakfastId\}/);
   assert.match(homeSrc, /onWatchingIdChange=\{selectWatchingBreakfast\}/);
 });
+
+test('home Verset du jour uses published Breakfast dailyVerseRef and opens Bible at scriptureRef start', () => {
+  const {
+    parseBibleReference,
+    resolveHomeDailyVerseDisplay,
+    resolveOfflineBibleVerse,
+  } = require('../lib/bible-reference.ts');
+  const { getOfflineDailyVerse } = require('../lib/daily-verse.ts');
+
+  assert.deepEqual(parseBibleReference('2cor5: 10-21'), { bookId: '2corinthiens', chapter: 5, verse: 10 });
+  const resolved = resolveOfflineBibleVerse('2cor5:17', '2026-12-14');
+  assert.ok(resolved);
+  assert.equal(resolved.bookId, '2corinthiens');
+  assert.equal(resolved.chapter, 5);
+  assert.equal(resolved.number, 17);
+  assert.match(resolved.text, /nouvelle créature|nouvelles/i);
+
+  const fallback = getOfflineDailyVerse('2026-12-14');
+  const breakfastWithVerse = {
+    ...fixture,
+    id: 'nouvelle-creature',
+    publishedOn: '2026-12-14',
+    scriptureRef: '2cor5: 10-21',
+    dailyVerseRef: '2cor5:17',
+  };
+  const display = resolveHomeDailyVerseDisplay(breakfastWithVerse, fallback);
+  assert.equal(display.isFromBreakfast, true);
+  assert.equal(display.verse.bookId, '2corinthiens');
+  assert.equal(display.verse.chapter, 5);
+  assert.equal(display.verse.number, 17);
+  assert.match(display.verse.text, /nouvelles/i);
+  assert.deepEqual(display.passage, { bookId: '2corinthiens', chapter: 5, verse: 10 });
+  assert.equal(display.passageRefLabel, '2cor5: 10-21');
+
+  const withoutDailyVerse = resolveHomeDailyVerseDisplay({ ...fixture, scriptureRef: 'Jean 15:1-8', dailyVerseRef: '' }, fallback);
+  assert.equal(withoutDailyVerse.isFromBreakfast, false);
+  assert.equal(withoutDailyVerse.verse.text, fallback.text);
+  assert.deepEqual(withoutDailyVerse.passage, { bookId: fallback.bookId, chapter: fallback.chapter, verse: fallback.number });
+});

@@ -42,6 +42,7 @@ import {
   formatShareDailyVerse,
   getOfflineDailyVerse,
 } from '../lib/daily-verse';
+import { resolveHomeDailyVerseDisplay } from '../lib/bible-reference';
 import {
   emptyBreakfastCatalogue,
   breakfastLoadingLabel,
@@ -254,6 +255,10 @@ export function HomeScreen(props: Props) {
   breakfastNotificationsRef.current = props.breakfastNotifications;
   const pushStatus = useBreakfastPushStatus();
   const playback = useBreakfastPlayer();
+  const dailyVerseDisplay = useMemo(
+    () => resolveHomeDailyVerseDisplay(fullDailyBreakfast, dailyVerse),
+    [fullDailyBreakfast, dailyVerse],
+  );
   const selectWatchingBreakfast = (nextId?: string) => {
     const normalized = nextId && nextId !== fullDailyBreakfast?.id ? nextId : undefined;
     if (!normalized && fullDailyBreakfast && !hasBreakfastVideo(fullDailyBreakfast)) {
@@ -483,8 +488,8 @@ export function HomeScreen(props: Props) {
   const shareVerse = async () => {
     try {
       await Share.share({
-        message: formatShareDailyVerse(dailyVerse),
-        title: `Verset du jour : ${dailyVerse.bookName} ${dailyVerse.chapter}.${dailyVerse.number}`,
+        message: formatShareDailyVerse(dailyVerseDisplay.verse),
+        title: `Verset du jour : ${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}.${dailyVerseDisplay.verse.number}`,
       });
     } catch {
       Alert.alert('Partage indisponible', 'Veuillez réessayer dans un instant.');
@@ -699,15 +704,19 @@ export function HomeScreen(props: Props) {
               </View>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${dailyVerse.text}. ${dailyVerse.bookName} ${dailyVerse.chapter}, verset ${dailyVerse.number}.`}
-                accessibilityHint={`Ouvre ${dailyVerse.bookName} ${dailyVerse.chapter}, verset ${dailyVerse.number} dans la Bible`}
-                onPress={() => openBible({ bookId: dailyVerse.bookId, chapter: dailyVerse.chapter, verse: dailyVerse.number })}
+                accessibilityLabel={`${dailyVerseDisplay.verse.text}. ${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}, verset ${dailyVerseDisplay.verse.number}.`}
+                accessibilityHint={`Ouvre ${dailyVerseDisplay.passageRefLabel ?? `${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.passage.chapter}${dailyVerseDisplay.passage.verse ? `, verset ${dailyVerseDisplay.passage.verse}` : ''}`} dans la Bible`}
+                onPress={() => openBible(dailyVerseDisplay.passage)}
                 style={({ pressed }) => [s.verseBody, pressed && s.pressed]}
               >
                 <Text accessible={false} style={s.quote}>“</Text>
                 <View style={s.grow}>
-                  <Text textBreakStrategy="highQuality" lineBreakStrategyIOS="push-out" style={s.verse}>{dailyVerse.text}</Text>
-                  <Text style={s.reference}>{dailyVerse.bookName} {dailyVerse.chapter}.{dailyVerse.number} · Lire le chapitre →</Text>
+                  <Text textBreakStrategy="highQuality" lineBreakStrategyIOS="push-out" style={s.verse}>{dailyVerseDisplay.verse.text}</Text>
+                  <Text style={s.reference}>
+                    {dailyVerseDisplay.isFromBreakfast && dailyVerseDisplay.passageRefLabel
+                      ? `${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}.${dailyVerseDisplay.verse.number} · Lire le texte (${dailyVerseDisplay.passageRefLabel}) →`
+                      : `${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}.${dailyVerseDisplay.verse.number} · Lire le chapitre →`}
+                  </Text>
                 </View>
               </Pressable>
             </View>

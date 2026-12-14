@@ -1,3 +1,5 @@
+import type { DailyVerse } from '../lib/daily-verse';
+
 export type BreakfastFormat = 'video' | 'text' | 'both';
 
 export type BreakfastItem = {
@@ -12,6 +14,8 @@ export type BreakfastItem = {
   readingImage?: import('react-native').ImageSourcePropType;
   scriptureRef: string;
   scriptureText: string;
+  dailyVerseRef?: string;
+  dailyVerse?: Omit<DailyVerse, 'date'> & { date?: string };
   author: string;
   tags: string[];
   summary: string;
