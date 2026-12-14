@@ -80,6 +80,8 @@ test('main screens use shared navigation and the Bible keeps its themed actions'
   assert.ok(bottomNavSrc.includes('export const BottomNav'), 'BottomNav must be exported');
   assert.ok(bottomNavSrc.includes('NAV_TABS'), 'BottomNav must export NAV_TABS');
   assert.ok(homeSrc.includes('<BottomNav'), 'HomeScreen must use BottomNav');
+  assert.ok(homeSrc.includes('<LibraryScreen'), 'HomeScreen must render LibraryScreen');
+  assert.ok(homeSrc.includes("sheet?.kind === 'more'"), 'HomeScreen must provide the Plus menu sheet with Groupes and Librairie');
 
   // BibleScreen selection bar is compact icon-only with dynamic theme colors
   assert.ok(bibleSrc.includes('compactSelectionBar'), 'BibleScreen must use compactSelectionBar');
@@ -185,7 +187,11 @@ test('all five tabs occupy equal columns, stay inside safe insets and are inert 
     const tabs = find(nav, node => node.props.accessibilityRole === 'tab');
     assert.equal(tabs.length, 5);
     assert.equal(tabs.filter(tab => tab.props.accessibilityState.selected).length, 1);
+    assert.equal(tabs[2].props.accessibilityLabel, 'Plus');
     assert.equal(tabs[3].props.accessibilityLabel, 'Bible');
+    tabs[2].props.onPress();
+    assert.deepEqual(selected, ['more']);
+    selected.length = 0;
     for (const tab of tabs) {
       const [item] = tab.props.style({ pressed: false });
       assert.deepEqual([item.flexBasis, item.flexGrow, item.flexShrink], [0, 1, 1]);

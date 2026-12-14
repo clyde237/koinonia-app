@@ -17,8 +17,8 @@ import { StatusBar } from 'expo-status-bar';
 import { BlurTargetView, BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
-  ArrowLeft, Bell, BookOpen, CalendarDays, ChevronRight, CirclePlay,
-  Clock3, HeartHandshake, Home, MapPin, Settings, Share2, Users, X,
+  ArrowLeft, Bell, BookMarked, BookOpen, CalendarDays, ChevronRight, CirclePlay,
+  Clock3, HeartHandshake, Home, LayoutGrid, MapPin, Settings, Share2, Users, X,
 } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
 import type { Breakfast } from '../data/home';
@@ -62,6 +62,7 @@ import { useTheme } from '../lib/ThemeContext';
 import { BreakfastsScreen } from './BreakfastsScreen';
 import { GroupsScreen } from './GroupsScreen';
 import { BIBLE_FONT_SIZES, BibleScreen, type FontSizeMode } from './BibleScreen';
+import { LibraryScreen } from './LibraryScreen';
 import { SettingsScreen } from './SettingsScreen';
 import { AppHeader } from './AppHeader';
 import { BottomNav, bottomNavOffset } from './BottomNav';
@@ -179,12 +180,13 @@ type Sheet =
   | { kind: 'community'; id: string }
   | { kind: 'event'; event: MobileEventItem }
   | { kind: 'events' }
+  | { kind: 'more' }
   | { kind: 'notifications' | 'profile' | 'breakfasts' | 'groups' | 'settings' };
 
 const tabs = [
   { id: 'home', label: 'Accueil', icon: Home },
   { id: 'breakfasts', label: 'Breakfasts', icon: CirclePlay },
-  { id: 'groups', label: 'Groupes', icon: Users },
+  { id: 'more', label: 'Plus', icon: LayoutGrid },
   { id: 'bible', label: 'Bible', icon: BookOpen },
   { id: 'settings', label: 'Réglages', icon: Settings },
 ] as const;
@@ -222,7 +224,7 @@ export function HomeScreen(props: Props) {
   const compact = width < 370;
   const gutter = compact ? 16 : 20;
   const navWidth = Math.min(width - (compact ? 16 : 2 * gutter), 560);
-  const [currentScreen, setCurrentScreen] = useState<'home' | 'breakfasts' | 'groups' | 'bible' | 'settings'>('home');
+  const [currentScreen, setCurrentScreen] = useState<'home' | 'breakfasts' | 'groups' | 'library' | 'bible' | 'settings'>('home');
   const [bibleFontSize, setBibleFontSize] = useState<FontSizeMode>('medium');
   const [bibleOpening, setBibleOpening] = useState<{ revision: number; passage?: BiblePassage }>({ revision: 0 });
   const bibleFontEdited = useRef(false);
@@ -477,7 +479,7 @@ export function HomeScreen(props: Props) {
         setSheet(null);
         return true;
       }
-      if (currentScreen === 'breakfasts' || currentScreen === 'groups' || currentScreen === 'bible' || currentScreen === 'settings') {
+      if (currentScreen === 'breakfasts' || currentScreen === 'groups' || currentScreen === 'library' || currentScreen === 'bible' || currentScreen === 'settings') {
         if (isDetailOpen) {
           // Géré par l'écran lui-même
           return false;
@@ -527,7 +529,7 @@ export function HomeScreen(props: Props) {
   const sheetTitle = !sheet ? '' : sheet.kind === 'breakfast' ? (sheet.mode === 'read' ? 'Votre méditation' : 'Regarder le Breakfast')
     : community ? community.name
     : sheet.kind === 'event' ? sheet.event.title
-    : ({ notifications: 'Notifications', profile: 'Mon profil', breakfasts: 'Les Breakfasts', groups: 'Communautés', settings: 'Réglages', events: 'Prochains événements' } as Record<string, string>)[sheet.kind];
+    : ({ notifications: 'Notifications', profile: 'Mon profil', breakfasts: 'Les Breakfasts', groups: 'Communautés', settings: 'Réglages', events: 'Prochains événements', more: 'Plus' } as Record<string, string>)[sheet.kind];
 
   const communityRow = (group: CommunityItem, index: number) => {
     const isPending = group.myStatus === 'pending';
@@ -808,11 +810,17 @@ export function HomeScreen(props: Props) {
               </View>
             )}
 
-            <View style={s.library} accessible accessibilityLabel="Bibliothèque, à venir">
-              <BookOpen size={25} color={c.text} strokeWidth={1.5} />
-              <Text style={[s.libraryTitle, s.grow]}>Bibliothèque</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Librairie, bientôt disponible"
+              onPress={() => setCurrentScreen('library')}
+              style={({ pressed }) => [s.library, pressed && s.pressed]}
+            >
+              <BookMarked size={25} color={c.text} strokeWidth={1.5} />
+              <Text style={[s.libraryTitle, s.grow]}>Librairie</Text>
               <View style={s.neutralBadge}><Text style={s.badgeText}>À venir</Text></View>
-            </View>
+              <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />
+            </Pressable>
           </ScrollView>
         ) : currentScreen === 'breakfasts' ? (
           <BreakfastsScreen
@@ -848,6 +856,13 @@ export function HomeScreen(props: Props) {
             initialGroupId={selectedGroupId}
             navHeight={navHeight}
             onDetailOpenChange={setIsDetailOpen}
+          />
+        ) : currentScreen === 'library' ? (
+          <LibraryScreen
+            onBack={() => setCurrentScreen('home')}
+            onOpenNotifications={() => setIsNotifMenuOpen(true)}
+            unreadNotifCount={unreadNotifCount}
+            navHeight={navHeight}
           />
         ) : currentScreen === 'bible' ? (
           <BibleScreen
@@ -897,7 +912,7 @@ export function HomeScreen(props: Props) {
       </SafeAreaView>
 
       <BottomNav
-        currentTab={currentScreen}
+        currentTab={currentScreen === 'groups' || currentScreen === 'library' ? 'more' : currentScreen}
         onSelectTab={tab => {
           if (tab === 'home') {
             syncBreakfasts(false);
@@ -913,10 +928,8 @@ export function HomeScreen(props: Props) {
             setSelectedBreakfastId(undefined);
             setBreakfastInitialTab(homeHeroBreakfast && !hasHeroVideo ? 'read' : 'watch');
             setCurrentScreen('breakfasts');
-          } else if (tab === 'groups') {
-            syncCommunities(false);
-            setSelectedGroupId(undefined);
-            setCurrentScreen('groups');
+          } else if (tab === 'more') {
+            setSheet({ kind: 'more' });
           } else if (tab === 'bible') {
             openBible();
           } else if (tab === 'settings') {
@@ -962,6 +975,52 @@ export function HomeScreen(props: Props) {
               </>}
               {sheet?.kind === 'breakfasts' && [...(fullDailyBreakfast ? [fullDailyBreakfast] : []), ...recentBreakfasts].map(item => <Pressable key={item.id} accessibilityRole="button" onPress={() => openBreakfast(item, hasBreakfastVideo(item) ? 'watch' : 'read')} style={({ pressed }) => [s.previewRow, pressed && s.pressed]}><Image source={item.image} style={s.communityImage} /><View style={s.grow}><Text style={s.communityName}>{item.title}</Text><Text style={s.detailMeta}>{item.duration} · {hasBreakfastVideo(item) ? 'Vidéo' : 'Lecture'}</Text></View><ChevronRight size={20} color={c.action} /></Pressable>)}
               {sheet?.kind === 'groups' && <><Text style={s.detailBody}>Retrouvez les communautés Koinonia.</Text>{communities.map(communityRow)}</>}
+              {sheet?.kind === 'more' && (
+                <View style={{ gap: 10 }}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Groupes, échanges fraternels et prière"
+                    onPress={() => {
+                      setSheet(null);
+                      syncCommunities(false);
+                      setSelectedGroupId(undefined);
+                      setCurrentScreen('groups');
+                    }}
+                    style={({ pressed }) => [s.moreMenuRow, pressed && s.pressed]}
+                  >
+                    <View style={[s.moreMenuIcon, { backgroundColor: c.mint }]}>
+                      <Users size={22} color={c.action} strokeWidth={1.7} />
+                    </View>
+                    <View style={s.grow}>
+                      <Text style={s.moreMenuTitle}>Groupes</Text>
+                      <Text style={s.detailMeta}>Communautés, prière et échanges</Text>
+                    </View>
+                    <ChevronRight size={20} color={c.muted} strokeWidth={1.6} />
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Librairie, ouvrages et ressources chrétiennes"
+                    onPress={() => {
+                      setSheet(null);
+                      setCurrentScreen('library');
+                    }}
+                    style={({ pressed }) => [s.moreMenuRow, pressed && s.pressed]}
+                  >
+                    <View style={[s.moreMenuIcon, { backgroundColor: c.amberSurface }]}>
+                      <BookMarked size={22} color={c.amberText} strokeWidth={1.7} />
+                    </View>
+                    <View style={s.grow}>
+                      <Text style={s.moreMenuTitle}>Librairie</Text>
+                      <Text style={s.detailMeta}>Ouvrages et ressources chrétiennes</Text>
+                    </View>
+                    <View style={s.neutralBadge}>
+                      <Text style={s.badgeText}>À venir</Text>
+                    </View>
+                    <ChevronRight size={20} color={c.muted} strokeWidth={1.6} />
+                  </Pressable>
+                </View>
+              )}
               {community && <>
                 <Text style={s.detailBody}>{community.description}</Text>
                 <Text style={s.detailBody}>
@@ -1119,6 +1178,9 @@ function createStyles(c: ThemeColors, isDark: boolean) {
   eventBadgeText: { fontFamily: fonts.medium, fontSize: 10, lineHeight: 16, color: c.amberText }, eventTitle: { fontFamily: fonts.heading, fontSize: 15, lineHeight: 22, color: c.text },
   eventMeta: { fontFamily: fonts.body, fontSize: 12, lineHeight: 18, color: c.muted },
   library: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 20 }, libraryTitle: { fontFamily: fonts.heading, fontSize: 15, lineHeight: 22, color: c.text },
+  moreMenuRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.surface, borderRadius: 18, borderWidth: 1, borderColor: c.divider, padding: 14, minHeight: 68 },
+  moreMenuIcon: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  moreMenuTitle: { fontFamily: fonts.bold, fontSize: 15, lineHeight: 20, color: c.text },
   demoNote: { fontFamily: fonts.body, fontSize: 10, lineHeight: 16, color: c.muted, textAlign: 'center', marginTop: 4 },
   pressed: { opacity: controls.pressedOpacity },
   modalRoot: { flex: 1, justifyContent: 'flex-end' }, scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(5,9,16,0.65)' },
