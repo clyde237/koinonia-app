@@ -736,3 +736,44 @@ test('home Verset du jour uses published Breakfast dailyVerseRef and opens Bible
   assert.equal(withoutDailyVerse.verse.text, fallback.text);
   assert.deepEqual(withoutDailyVerse.passage, { bookId: fallback.bookId, chapter: fallback.chapter, verse: fallback.number });
 });
+
+test('breakfast playback passes media notification metadata and Android plugin adds Play/Pause notification controls', async () => {
+  const { buildBreakfastMediaMetadata } = require('../lib/breakfast-playback.ts');
+  const { patchExpoVideoPlaybackServiceSource } = require('../plugins/withExpoVideoNotificationControls.js');
+
+  const meta = buildBreakfastMediaMetadata({
+    title: 'Comprendre ce qu’est la prière',
+    author: 'Pasteur Valery',
+    coverUrl: 'https://cdn.example.test/cover.jpg',
+  });
+  assert.deepEqual(meta, {
+    title: 'Comprendre ce qu’est la prière',
+    artist: 'Pasteur Valery · Koinonia Breakfast',
+    artwork: 'https://cdn.example.test/cover.jpg',
+  });
+
+  const received = [];
+  const load = createBreakfastPlayback({
+    async replaceAsync(source) { received.push(source); },
+    pause() {},
+    play() {},
+  });
+  await load({ id: 'b1', uri: 'https://cdn.example.test/b1.mp4', metadata: meta });
+  assert.deepEqual(received[0], { uri: 'https://cdn.example.test/b1.mp4', metadata: meta });
+
+  const servicePath = path.join(
+    __dirname,
+    '../node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt',
+  );
+  const originalKotlin = fs.readFileSync(servicePath, 'utf8');
+  const patchedKotlin = patchExpoVideoPlaybackServiceSource(originalKotlin);
+  assert.ok(patchedKotlin.includes('ACTION_TOGGLE_PLAY_PAUSE'));
+  assert.ok(patchedKotlin.includes('if (isPlaying) "Pause" else "Lecture"'));
+  assert.ok(patchedKotlin.includes('setShowActionsInCompactView(0, 1, 2)'));
+  assert.ok(patchedKotlin.includes('onStartCommand'));
+  // Idempotent : une seconde exécution ne modifie plus le code
+  assert.equal(patchExpoVideoPlaybackServiceSource(patchedKotlin), patchedKotlin);
+
+  const appJson = JSON.parse(fs.readFileSync(path.join(__dirname, '../app.json'), 'utf8'));
+  assert.ok(appJson.expo.plugins.includes('./plugins/withExpoVideoNotificationControls'));
+});

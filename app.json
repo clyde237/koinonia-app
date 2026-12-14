@@ -59,7 +59,8 @@
           "supportsBackgroundPlayback": true,
           "supportsPictureInPicture": true
         }
-      ]
+      ],
+      "./plugins/withExpoVideoNotificationControls"
     ],
     "extra": {
       "eas": {

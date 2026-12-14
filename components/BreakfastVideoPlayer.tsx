@@ -7,7 +7,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { BookOpen, Download, Pause, Play, RotateCcw, Share2, Volume2, VolumeX } from 'lucide-react-native';
 import { fonts } from '../lib/theme';
 import { breakfastLoadingLabel, getDownloadedBreakfastUri } from '../lib/breakfast-api';
-import { createBreakfastPlayback } from '../lib/breakfast-playback';
+import { buildBreakfastMediaMetadata, createBreakfastPlayback } from '../lib/breakfast-playback';
 import { progressPercent, seekTimeFromLocation, stepSeekTime } from '../lib/breakfast-seek';
 import type { BreakfastItem } from '../data/breakfasts';
 import { BreakfastDefaultBackdrop } from './BreakfastDefaultBackdrop';
@@ -87,23 +87,28 @@ export function BreakfastVideoPlayer({ breakfast, playback: { player, load }, on
     [player],
   );
 
+  const metadata = useMemo(
+    () => buildBreakfastMediaMetadata(breakfast),
+    [breakfast.title, breakfast.author, breakfast.coverUrl, breakfast.readingImage, breakfast.image],
+  );
+
   useEffect(() => {
     if (!uri) return;
     let active = true;
     setLoadingSource(true);
     setFailed(false);
     setSeekingTime(null);
-    load({ id, uri })
+    load({ id, uri, metadata })
       .catch(() => { if (active) setFailed(true); })
       .finally(() => { if (active) setLoadingSource(false); });
     return () => { active = false; };
-  }, [id, load, uri]);
+  }, [id, load, metadata, uri]);
 
   const retry = () => {
     if (!uri) return;
     setLoadingSource(true);
     setFailed(false);
-    load({ id, uri }, true).catch(() => setFailed(true)).finally(() => setLoadingSource(false));
+    load({ id, uri, metadata }, true).catch(() => setFailed(true)).finally(() => setLoadingSource(false));
   };
 
   const posterSource = breakfast.readingImage ?? breakfast.image;
