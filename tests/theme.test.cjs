@@ -274,6 +274,7 @@ test('the verse actions follow the latest selection and stay above the system co
       'expo-linear-gradient': { LinearGradient: 'LinearGradient' },
       './AppHeader': { AppHeader: 'AppHeader' },
       './BibleSearch': { BibleSearch: 'BibleSearch' },
+      './CantiquesTab': { CantiquesTab: 'CantiquesTab' },
       './FiligraneWatermark': { FiligraneWatermark: 'FiligraneWatermark' },
     },
   });
