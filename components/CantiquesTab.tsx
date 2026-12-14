@@ -66,11 +66,12 @@ export function CantiquesTab({
   const keyboardVisible = useKeyboardVisible();
 
   const [query, setQuery] = useState('');
-  const [searchFocused, setSearchFocused] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [copyNotice, setCopyNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const detailScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const listRef = useRef<ComponentRef<typeof FlatList<Cantique>>>(null);
+  const searchOffsetY = useRef(0);
 
   useEffect(() => {
     return () => clearTimeout(noticeTimerRef.current);
@@ -316,132 +317,145 @@ export function CantiquesTab({
     );
   }
 
-  const isSearching = searchFocused || keyboardVisible || query.trim().length > 0;
+  const scrollToSearch = () => {
+    requestAnimationFrame(() => {
+      listRef.current?.scrollToOffset({
+        offset: Math.max(0, searchOffsetY.current - 6),
+        animated: true,
+      });
+    });
+  };
 
-  return (
-    <KeyboardAvoidingContainer style={s.flex1}>
-      <View style={[s.stickyControlsWrap, { paddingHorizontal: gutter }]}>
-        {!isSearching && (
-          <View style={[s.heroCard, s.cardShadow]}>
-            <LinearGradient
-              colors={['#0F3835', '#006B65']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={[s.heroGradient, compact && s.heroGradientCompact]}
-            >
-              <View style={s.heroTopRow}>
-                <View style={s.heroIconCircle}>
-                  <Music size={20} color="white" strokeWidth={1.6} />
-                </View>
-                <View style={s.heroPill}>
-                  <Text style={s.heroPillText}>
-                    {SAF_RECUEIL.code} · {SAF_RECUEIL.total} cantiques
-                  </Text>
-                </View>
-              </View>
-              <Text style={s.heroTitle}>{SAF_RECUEIL.title}</Text>
-              <Text style={s.heroSubtitle}>
-                Recherche instantanée par numéro, titre, thème ou paroles — accessible hors ligne.
-              </Text>
-            </LinearGradient>
-          </View>
-        )}
-
-        {/* Barre de recherche épinglée au-dessus du clavier */}
-        <View style={s.searchBox}>
-          <Search size={18} color={c.muted} strokeWidth={1.7} />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => setSearchFocused(false)}
-            placeholder="N° (ex. 45), titre ou parole..."
-            placeholderTextColor={c.muted}
-            returnKeyType="search"
-            autoCorrect={false}
-            style={s.searchInput}
-            accessibilityLabel="Rechercher un cantique"
-          />
-          {query.length > 0 && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Effacer la recherche"
-              onPress={() => setQuery('')}
-              style={({ pressed }) => [s.clearSearchBtn, pressed && s.pressed]}
-            >
-              <X size={16} color={c.muted} strokeWidth={2} />
-            </Pressable>
-          )}
-        </View>
-
-        {/* Filtres thématiques */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={s.chipsRow}
+  const listHeader = (
+    <View style={s.listHeaderWrap}>
+      <View style={[s.heroCard, s.cardShadow]}>
+        <LinearGradient
+          colors={['#0F3835', '#006B65']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[s.heroGradient, compact && s.heroGradientCompact]}
         >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: selectedCategory === null }}
-            onPress={() => setSelectedCategory(null)}
-            style={({ pressed }) => [
-              s.chip,
-              selectedCategory === null && s.chipActive,
-              pressed && s.pressed,
-            ]}
-          >
-            <Text style={[s.chipText, selectedCategory === null && s.chipTextActive]}>
-              Tous ({SAF_RECUEIL.total})
-            </Text>
-          </Pressable>
-
-          {SAF_CATEGORIES.map(cat => {
-            const active = selectedCategory === cat.name;
-            return (
-              <Pressable
-                key={cat.name}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => setSelectedCategory(active ? null : cat.name)}
-                style={({ pressed }) => [
-                  s.chip,
-                  active && s.chipActive,
-                  pressed && s.pressed,
-                ]}
-              >
-                <Text style={[s.chipText, active && s.chipTextActive]}>
-                  {cat.name} ({cat.count})
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        {/* Compteur de résultats */}
-        <View style={s.resultsMetaRow}>
-          <Text style={s.resultsCountText}>
-            {results.length === 1 ? '1 cantique' : `${results.length} cantiques`}
-            {selectedCategory ? ` · ${selectedCategory}` : ''}
+          <View style={s.heroTopRow}>
+            <View style={s.heroIconCircle}>
+              <Music size={20} color="white" strokeWidth={1.6} />
+            </View>
+            <View style={s.heroPill}>
+              <Text style={s.heroPillText}>
+                {SAF_RECUEIL.code} · {SAF_RECUEIL.total} cantiques
+              </Text>
+            </View>
+          </View>
+          <Text style={s.heroTitle}>{SAF_RECUEIL.title}</Text>
+          <Text style={s.heroSubtitle}>
+            Recherche instantanée par numéro, titre, thème ou paroles — accessible hors ligne.
           </Text>
-          {(query.trim().length > 0 || selectedCategory !== null) && (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                setQuery('');
-                setSelectedCategory(null);
-              }}
-              style={({ pressed }) => [s.resetLinkBtn, pressed && s.pressed]}
-            >
-              <Text style={s.resetLinkText}>Réinitialiser</Text>
-            </Pressable>
-          )}
-        </View>
+        </LinearGradient>
       </View>
 
+      {/* Barre de recherche (scrollable avec la page, amenée en haut au focus) */}
+      <View
+        style={s.searchBox}
+        onLayout={event => {
+          searchOffsetY.current = event.nativeEvent.layout.y;
+        }}
+      >
+        <Search size={18} color={c.muted} strokeWidth={1.7} />
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          onFocus={scrollToSearch}
+          placeholder="N° (ex. 45), titre ou parole..."
+          placeholderTextColor={c.muted}
+          returnKeyType="search"
+          autoCorrect={false}
+          style={s.searchInput}
+          accessibilityLabel="Rechercher un cantique"
+        />
+        {query.length > 0 && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Effacer la recherche"
+            onPress={() => setQuery('')}
+            style={({ pressed }) => [s.clearSearchBtn, pressed && s.pressed]}
+          >
+            <X size={16} color={c.muted} strokeWidth={2} />
+          </Pressable>
+        )}
+      </View>
+
+      {/* Filtres thématiques */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={s.chipsRow}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: selectedCategory === null }}
+          onPress={() => setSelectedCategory(null)}
+          style={({ pressed }) => [
+            s.chip,
+            selectedCategory === null && s.chipActive,
+            pressed && s.pressed,
+          ]}
+        >
+          <Text style={[s.chipText, selectedCategory === null && s.chipTextActive]}>
+            Tous ({SAF_RECUEIL.total})
+          </Text>
+        </Pressable>
+
+        {SAF_CATEGORIES.map(cat => {
+          const active = selectedCategory === cat.name;
+          return (
+            <Pressable
+              key={cat.name}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              onPress={() => setSelectedCategory(active ? null : cat.name)}
+              style={({ pressed }) => [
+                s.chip,
+                active && s.chipActive,
+                pressed && s.pressed,
+              ]}
+            >
+              <Text style={[s.chipText, active && s.chipTextActive]}>
+                {cat.name} ({cat.count})
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {/* Compteur de résultats */}
+      <View style={s.resultsMetaRow}>
+        <Text style={s.resultsCountText}>
+          {results.length === 1 ? '1 cantique' : `${results.length} cantiques`}
+          {selectedCategory ? ` · ${selectedCategory}` : ''}
+        </Text>
+        {(query.trim().length > 0 || selectedCategory !== null) && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              setQuery('');
+              setSelectedCategory(null);
+            }}
+            style={({ pressed }) => [s.resetLinkBtn, pressed && s.pressed]}
+          >
+            <Text style={s.resetLinkText}>Réinitialiser</Text>
+          </Pressable>
+        )}
+      </View>
+    </View>
+  );
+
+  return (
+    <KeyboardAvoidingContainer style={s.flex1} onKeyboardShow={scrollToSearch}>
       <FlatList
+        ref={listRef}
         data={results}
         keyExtractor={item => item.id}
+        ListHeaderComponent={listHeader}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         initialNumToRender={12}
@@ -452,7 +466,7 @@ export function CantiquesTab({
         contentContainerStyle={{
           paddingHorizontal: gutter,
           paddingTop: 4,
-          paddingBottom: keyboardVisible ? 16 : navHeight + Math.max(bottomInset, 16) + 28,
+          paddingBottom: keyboardVisible ? 20 : navHeight + Math.max(bottomInset, 16) + 28,
         }}
         renderItem={({ item }) => {
           const previewLine = item.sections[0]?.lines[0] ?? '';
@@ -494,7 +508,7 @@ export function CantiquesTab({
           );
         }}
         ListEmptyComponent={
-          <View style={s.emptyBox}>
+          <View style={[s.emptyBox, keyboardVisible && { minHeight: 280 }]}>
             <Music size={30} color={c.muted} strokeWidth={1.5} />
             <Text style={s.emptyTitle}>Aucun cantique trouvé</Text>
             <Text style={s.emptySub}>
@@ -532,9 +546,8 @@ const createStyles = (c: ThemeColors, isDark: boolean) =>
       shadowRadius: 8,
       elevation: 2,
     },
-    stickyControlsWrap: {
-      paddingTop: 4,
-      paddingBottom: 6,
+    listHeaderWrap: {
+      marginBottom: 10,
     },
     heroCard: {
       borderRadius: 20,

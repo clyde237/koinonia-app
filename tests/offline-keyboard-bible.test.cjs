@@ -69,7 +69,8 @@ test('all text-input screens use KeyboardAvoidingContainer and HomeScreen hides 
   assert.ok(groupsSrc.includes('scrollToEnd'), 'GroupsScreen chat must scroll to latest message on keyboard show');
 
   const cantiquesSrc = fs.readFileSync(path.join(__dirname, '../components/CantiquesTab.tsx'), 'utf8');
-  assert.ok(cantiquesSrc.includes('isSearching'), 'CantiquesTab must pin search bar by collapsing hero when typing');
+  assert.ok(cantiquesSrc.includes('ListHeaderComponent={listHeader}'), 'CantiquesTab must keep header/search/filters inside scrollable FlatList');
+  assert.ok(cantiquesSrc.includes('scrollToOffset'), 'CantiquesTab must scroll search box above keyboard on focus');
 
   const homeSrc = fs.readFileSync(path.join(__dirname, '../components/HomeScreen.tsx'), 'utf8');
   assert.ok(homeSrc.includes('keyboardVisible'), 'HomeScreen must hide BottomNav when keyboardVisible is true');
