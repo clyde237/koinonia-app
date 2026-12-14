@@ -50,9 +50,21 @@ export type CommunityMessageItem = {
   senderRole: 'admin' | 'moderator' | 'member';
   avatarInitials: string;
   body: string;
+  audioUrl?: string;
+  audioDurationMs?: number;
+  pinnedAt?: string | null;
   createdAt: string;
   timeLabel: string;
   isMe?: boolean;
+  pending?: boolean;
+};
+
+export type ModeratorCommunityMember = {
+  userId: string;
+  displayName: string;
+  status: CommunityMembershipStatus;
+  role: CommunityMemberRole;
+  createdAt: string;
 };
 
 export class CommunityApiError extends Error {
@@ -245,13 +257,32 @@ export async function toggleCommunityNotifications(communityId: string, enabled:
   return res.enabled;
 }
 
+function decorateMessage(item: CommunityMessageItem): CommunityMessageItem {
+  const audioUrl = resolveCommunityMediaUrl(item.audioUrl);
+  return { ...item, ...(audioUrl ? { audioUrl } : {}) };
+}
+
+export async function getCommunityAuthHeaders(): Promise<Record<string, string>> {
+  const token = await loadAccessToken();
+  return { Authorization: `Bearer ${token}` };
+}
+
+export function mergeCommunityMessages(
+  current: CommunityMessageItem[],
+  incoming: CommunityMessageItem[],
+): CommunityMessageItem[] {
+  const optimistic = current.filter(m => m.pending);
+  if (!optimistic.length) return incoming;
+  return [...incoming, ...optimistic];
+}
+
 export async function fetchCommunityMessages(communityId: string, signal?: AbortSignal): Promise<CommunityMessageItem[]> {
   const data = await authedRequest<CommunityMessageItem[]>(
     `/api/communities/${encodeURIComponent(communityId)}/messages`,
     {},
     signal,
   );
-  return Array.isArray(data) ? data : [];
+  return Array.isArray(data) ? data.map(decorateMessage) : [];
 }
 
 export async function sendCommunityMessage(communityId: string, body: string): Promise<CommunityMessageItem> {
@@ -263,5 +294,88 @@ export async function sendCommunityMessage(communityId: string, body: string): P
       body: JSON.stringify({ body }),
     },
   );
+  return decorateMessage(res.item);
+}
+
+export async function sendCommunityVoiceMessage(
+  communityId: string,
+  uri: string,
+  durationMs: number,
+  caption?: string,
+): Promise<CommunityMessageItem> {
+  const form = new FormData();
+  const ext = uri.split('?')[0].split('.').pop()?.toLowerCase();
+  const mime = ext === 'aac' ? 'audio/aac' : ext === 'mp3' ? 'audio/mpeg' : ext === 'webm' ? 'audio/webm' : 'audio/mp4';
+  form.append('audio', { uri, name: `vocal.${ext || 'm4a'}`, type: mime } as unknown as Blob);
+  form.append('durationMs', String(Math.max(0, Math.round(durationMs))));
+  if (caption?.trim()) form.append('caption', caption.trim());
+
+  const res = await authedRequest<{ item: CommunityMessageItem }>(
+    `/api/communities/${encodeURIComponent(communityId)}/voice`,
+    { method: 'POST', body: form },
+  );
+  return decorateMessage(res.item);
+}
+
+export async function deleteCommunityMessage(communityId: string, messageId: string): Promise<void> {
+  await authedRequest<{ deleted: boolean }>(
+    `/api/communities/${encodeURIComponent(communityId)}/messages/${encodeURIComponent(messageId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export async function pinCommunityMessage(
+  communityId: string,
+  messageId: string,
+  pinned: boolean,
+): Promise<CommunityMessageItem> {
+  const res = await authedRequest<{ item: CommunityMessageItem }>(
+    `/api/communities/${encodeURIComponent(communityId)}/messages/${encodeURIComponent(messageId)}/pin`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pinned }),
+    },
+  );
+  return decorateMessage(res.item);
+}
+
+export async function fetchCommunityMembersForModerator(
+  communityId: string,
+  signal?: AbortSignal,
+): Promise<{ readOnly: boolean; members: ModeratorCommunityMember[] }> {
+  return authedRequest<{ readOnly: boolean; members: ModeratorCommunityMember[] }>(
+    `/api/communities/${encodeURIComponent(communityId)}/members`,
+    {},
+    signal,
+  );
+}
+
+export async function moderateCommunityMember(
+  communityId: string,
+  targetUserId: string,
+  status: 'member' | 'rejected' | 'suspended',
+  reason = '',
+): Promise<ModeratorCommunityMember> {
+  const res = await authedRequest<{ item: ModeratorCommunityMember }>(
+    `/api/communities/${encodeURIComponent(communityId)}/members/${encodeURIComponent(targetUserId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status, reason }),
+    },
+  );
   return res.item;
+}
+
+export async function setCommunityReadOnly(communityId: string, readOnly: boolean): Promise<boolean> {
+  const res = await authedRequest<{ readOnly: boolean }>(
+    `/api/communities/${encodeURIComponent(communityId)}/settings`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ readOnly }),
+    },
+  );
+  return res.readOnly;
 }

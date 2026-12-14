@@ -171,3 +171,109 @@ test('community photoUrl resolves against API base URL and palette supports pres
   const fallback = resolveCommunityPalette('unknown');
   assert.equal(fallback.accent, '#1F6E5D');
 });
+
+test('mobile moderator actions, voice upload URL decoration, and optimistic message merging work cleanly', async t => {
+  mockEnvironment(t);
+  const {
+    mergeCommunityMessages,
+    sendCommunityVoiceMessage,
+    deleteCommunityMessage,
+    pinCommunityMessage,
+    fetchCommunityMembersForModerator,
+    moderateCommunityMember,
+    setCommunityReadOnly,
+  } = require('../lib/communities-api.ts');
+
+  const pendingItem = {
+    id: 'temp-1',
+    communityId: 'intercession',
+    senderName: 'Moi',
+    senderRole: 'moderator',
+    avatarInitials: 'M',
+    body: 'En cours',
+    createdAt: new Date().toISOString(),
+    timeLabel: 'Envoi…',
+    isMe: true,
+    pending: true,
+  };
+  const serverItem = { ...pendingItem, id: 'srv-1', body: 'Ancien', pending: false };
+  const merged = mergeCommunityMessages([serverItem, pendingItem], [serverItem]);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[1].id, 'temp-1');
+
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push({ url, method: init?.method ?? 'GET' });
+    if (url.endsWith('/voice')) {
+      return Response.json({
+        item: {
+          id: 'v1',
+          communityId: 'intercession',
+          senderName: 'Élise',
+          senderRole: 'moderator',
+          avatarInitials: 'É',
+          body: 'Message vocal',
+          audioUrl: '/api/communities/intercession/messages/v1/audio',
+          audioDurationMs: 4200,
+          createdAt: new Date().toISOString(),
+          timeLabel: '12:00',
+          isMe: true,
+        },
+      }, { status: 201 });
+    }
+    if (url.endsWith('/pin')) {
+      return Response.json({
+        item: {
+          id: 'v1',
+          communityId: 'intercession',
+          senderName: 'Élise',
+          senderRole: 'moderator',
+          avatarInitials: 'É',
+          body: 'Message vocal',
+          pinnedAt: '2026-12-14T12:00:00.000Z',
+          createdAt: new Date().toISOString(),
+          timeLabel: '12:00',
+        },
+      });
+    }
+    if (url.endsWith('/members') && (init?.method ?? 'GET') === 'GET') {
+      return Response.json({
+        readOnly: false,
+        members: [{ userId: 'u2', displayName: 'Samuel', status: 'pending', role: 'member', createdAt: new Date().toISOString() }],
+      });
+    }
+    if (url.includes('/members/u2')) {
+      return Response.json({
+        item: { userId: 'u2', displayName: 'Samuel', status: 'member', role: 'member', createdAt: new Date().toISOString() },
+      });
+    }
+    if (url.endsWith('/settings')) {
+      return Response.json({ readOnly: true });
+    }
+    if (init?.method === 'DELETE') {
+      return Response.json({ deleted: true });
+    }
+    return Response.json({});
+  });
+
+  const voice = await sendCommunityVoiceMessage('intercession', 'file:///tmp/vocal.m4a', 4200);
+  assert.equal(voice.audioUrl, 'https://example.test/api/communities/intercession/messages/v1/audio');
+  assert.equal(voice.audioDurationMs, 4200);
+
+  const pinned = await pinCommunityMessage('intercession', 'v1', true);
+  assert.ok(pinned.pinnedAt);
+
+  const modData = await fetchCommunityMembersForModerator('intercession');
+  assert.equal(modData.members[0].status, 'pending');
+
+  const approved = await moderateCommunityMember('intercession', 'u2', 'member');
+  assert.equal(approved.status, 'member');
+
+  assert.equal(await setCommunityReadOnly('intercession', true), true);
+  await deleteCommunityMessage('intercession', 'v1');
+  assert.equal(calls.length, 6);
+
+  const groupsSrc = fs.readFileSync(path.join(__dirname, '../components/GroupsScreen.tsx'), 'utf8');
+  assert.ok(groupsSrc.includes('Espace Animateur'), 'GroupsScreen must expose Espace Animateur modal');
+  assert.ok(groupsSrc.includes('VoiceMessagePlayer'), 'GroupsScreen must render VoiceMessagePlayer');
+});
