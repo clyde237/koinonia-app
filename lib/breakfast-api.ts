@@ -75,6 +75,19 @@ export function getBreakfastArchive(items: BreakfastItem[], featuredId?: string)
   return featuredId ? items.filter(item => item.id !== featuredId) : items;
 }
 
+export function resolveActiveVideoBreakfast(
+  items: BreakfastItem[],
+  dailyBreakfast?: BreakfastItem,
+  watchingId?: string,
+): BreakfastItem | undefined {
+  if (watchingId) {
+    const selected = items.find(item => item.id === watchingId && hasBreakfastVideo(item));
+    if (selected) return selected;
+  }
+  if (hasBreakfastVideo(dailyBreakfast)) return dailyBreakfast;
+  return items.find(hasBreakfastVideo) ?? dailyBreakfast;
+}
+
 export function hasBreakfastVideo(item: BreakfastItem | undefined): boolean {
   return !!(item && (item.videoUrl || item.localVideoUri));
 }
