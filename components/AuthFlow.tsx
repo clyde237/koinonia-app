@@ -11,7 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { HomeScreen } from './HomeScreen';
 import { KeyboardAvoidingContainer } from './KeyboardAvoidingContainer';
 import { authClient, accountError, getAccessToken } from '../lib/auth-client';
-import { loadAccountProfile, saveAccountProfile, uploadAccountPhoto, deleteAccountPhoto, photoURL, setBreakfastNotificationPreference, type AccountProfile } from '../lib/account-api';
+import { loadAccountProfile, saveAccountProfile, uploadAccountPhoto, deleteAccountPhoto, photoURL, setBreakfastNotificationPreference, setCommunityNotificationPreference, type AccountProfile } from '../lib/account-api';
 import { clearOfflineSession, isUnauthorizedSessionError, loadOfflineSession, saveOfflineSession, type OfflineSessionSnapshot, type OfflineSessionUser } from '../lib/offline-session';
 import { loadCommunities, type CommunityItem } from '../lib/communities-api';
 import { Country, COUNTRIES, DEFAULT_COUNTRY, findCountryByName, findCountryByDialCode } from '../data/countries';
@@ -584,8 +584,22 @@ export function AuthFlow({ colors }: Props) {
         onBreakfastNotificationsChange={enabled => run(async () => {
           const preference = await setBreakfastNotificationPreference(enabled);
           setBreakfastNotifications(preference.enabled);
+          if (offlineSnapshot) {
+            const updated = { ...offlineSnapshot, profile: { ...offlineSnapshot.profile, breakfastNotifications: preference.enabled } };
+            setOfflineSnapshot(updated);
+            void saveOfflineSession(updated);
+          }
         })}
         communityNotifications={communityNotifications}
+        onCommunityNotificationsChange={enabled => run(async () => {
+          const preference = await setCommunityNotificationPreference(enabled);
+          setCommunityNotifications(preference.enabled);
+          if (offlineSnapshot) {
+            const updated = { ...offlineSnapshot, profile: { ...offlineSnapshot.profile, communityNotifications: preference.enabled } };
+            setOfflineSnapshot(updated);
+            void saveOfflineSession(updated);
+          }
+        })}
       />
     );
   }

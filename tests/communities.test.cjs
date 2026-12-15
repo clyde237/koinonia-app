@@ -325,3 +325,70 @@ test('mobile moderator actions, voice upload URL decoration, and optimistic mess
   assert.ok(groupsSrc.includes('Espace Animateur'), 'GroupsScreen must expose Espace Animateur modal');
   assert.ok(groupsSrc.includes('VoiceMessagePlayer'), 'GroupsScreen must render VoiceMessagePlayer');
 });
+
+test('community unread counters, native Android notification sound channel, and tap/preference wiring work cleanly', () => {
+  const {
+    COMMUNITY_NOTIFICATION_CHANNEL_ID,
+    COMMUNITY_NOTIFICATION_SOUND,
+    computeCommunityNotificationTargets,
+    computeTotalCommunityUnread,
+    formatUnreadCountBadge,
+  } = require('../lib/community-notifications-state.ts');
+
+  assert.equal(COMMUNITY_NOTIFICATION_CHANNEL_ID, 'community-messages-v1');
+  assert.equal(COMMUNITY_NOTIFICATION_SOUND, 'default');
+  assert.equal(formatUnreadCountBadge(4), '4');
+  assert.equal(formatUnreadCountBadge(128), '99+');
+
+  const initialList = [
+    { id: 'priere', name: 'Intercession', myStatus: 'member', notificationsEnabled: true, unreadCount: 3 },
+    { id: 'jeunes', name: 'Jeunes', myStatus: 'member', notificationsEnabled: false, unreadCount: 2 },
+    { id: 'douala', name: 'Douala', myStatus: 'pending', notificationsEnabled: true, unreadCount: 5 },
+  ];
+  assert.equal(computeTotalCommunityUnread(initialList), 5);
+
+  const first = computeCommunityNotificationTargets({
+    prevUnreadByGroup: null,
+    communities: initialList,
+    openGroupId: null,
+    globalEnabled: true,
+  });
+  assert.equal(first.targets.length, 0);
+  assert.equal(first.nextUnreadByGroup.get('priere'), 3);
+
+  const second = computeCommunityNotificationTargets({
+    prevUnreadByGroup: first.nextUnreadByGroup,
+    communities: [
+      { id: 'priere', name: 'Intercession', myStatus: 'member', notificationsEnabled: true, unreadCount: 5 },
+      { id: 'jeunes', name: 'Jeunes', myStatus: 'member', notificationsEnabled: false, unreadCount: 4 },
+      { id: 'louange', name: 'Louange', myStatus: 'member', notificationsEnabled: true, unreadCount: 2 },
+    ],
+    openGroupId: 'louange',
+    globalEnabled: true,
+  });
+  assert.deepEqual(second.targets, [
+    { communityId: 'priere', communityName: 'Intercession', newCount: 2, totalUnread: 5 },
+  ]);
+  assert.equal(second.nextUnreadByGroup.get('louange'), 0);
+
+  const disabled = computeCommunityNotificationTargets({
+    prevUnreadByGroup: first.nextUnreadByGroup,
+    communities: [
+      { id: 'priere', name: 'Intercession', myStatus: 'member', notificationsEnabled: true, unreadCount: 7 },
+    ],
+    openGroupId: null,
+    globalEnabled: false,
+  });
+  assert.equal(disabled.targets.length, 0);
+
+  const pushSrc = fs.readFileSync(path.join(__dirname, '../lib/breakfast-push.ts'), 'utf8');
+  const homeSrc = fs.readFileSync(path.join(__dirname, '../components/HomeScreen.tsx'), 'utf8');
+  const bottomNavSrc = fs.readFileSync(path.join(__dirname, '../components/BottomNav.tsx'), 'utf8');
+  const settingsSrc = fs.readFileSync(path.join(__dirname, '../components/SettingsScreen.tsx'), 'utf8');
+  assert.ok(pushSrc.includes('COMMUNITY_NOTIFICATION_CHANNEL_ID'), 'breakfast-push must configure Android community channel');
+  assert.ok(pushSrc.includes('COMMUNITY_NOTIFICATION_SOUND'), 'breakfast-push must use native default notification sound');
+  assert.ok(homeSrc.includes('triggerCommunityMessageNotification'), 'HomeScreen must trigger local group notification');
+  assert.ok(homeSrc.includes('moreBadgeCount={totalCommunityUnread}'), 'HomeScreen must pass unread count to BottomNav Plus tab');
+  assert.ok(bottomNavSrc.includes('tabBadgeText'), 'BottomNav must render unread badge on Plus tab');
+  assert.ok(settingsSrc.includes('onCommunityNotificationsChange'), 'SettingsScreen must persist community notification toggle');
+});

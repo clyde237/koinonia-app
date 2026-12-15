@@ -12,16 +12,38 @@ import {
   type PushRegistrationState,
   type PushRegistrationStatus,
 } from './breakfast-push-state';
+import {
+  COMMUNITY_NOTIFICATION_CHANNEL_ID,
+  COMMUNITY_NOTIFICATION_SOUND,
+  COMMUNITY_NOTIFICATION_VIBRATION_PATTERN,
+} from './community-notifications-state';
 
 const key = 'koinonia-breakfast-push-token';
 const seenBreakfastKey = 'koinonia-last-seen-breakfast-id';
 type Notifications = typeof import('expo-notifications');
 
 let foregroundEnabled = false;
+let communityForegroundEnabled = true;
+let activeCommunityChatId: string | null = null;
+const recentRemoteCommunityPushes = new Map<string, number>();
 let setup: Promise<Notifications> | undefined;
 let registration: Promise<void> | undefined;
 let seenQueue: Promise<unknown> = Promise.resolve();
 let signingOut = false;
+
+export function setActiveCommunityChat(communityId: string | null) {
+  activeCommunityChatId = communityId;
+}
+
+export function recordRemoteCommunityPush(communityId: string) {
+  recentRemoteCommunityPushes.set(communityId, Date.now());
+}
+
+export function wasRecentlyPushedForCommunity(communityId: string, windowMs = 10_000): boolean {
+  const ts = recentRemoteCommunityPushes.get(communityId);
+  if (!ts) return false;
+  return Date.now() - ts < windowMs;
+}
 
 let pushState: PushRegistrationState = {
   status: 'idle',
@@ -57,7 +79,20 @@ function getNotifications() {
   setup ??= import('expo-notifications').then(async notifications => {
     notifications.setNotificationHandler({
       async handleNotification(notification) {
-        const dataType = notification.request.content.data?.type;
+        const data = notification.request.content.data;
+        const dataType = data?.type;
+        if (dataType === 'community-message' || dataType === 'community-message-test') {
+          const communityId = typeof data?.communityId === 'string' ? data.communityId : null;
+          const isTest = dataType === 'community-message-test';
+          const present = isTest || (communityForegroundEnabled && (!communityId || communityId !== activeCommunityChatId));
+          return {
+            shouldShowBanner: present,
+            shouldShowList: present,
+            shouldPlaySound: present,
+            shouldSetBadge: present,
+            priority: notifications.AndroidNotificationPriority.HIGH,
+          };
+        }
         const breakfast = dataType === 'breakfast-published';
         const alarmTest = dataType === 'breakfast-alarm-test';
         const present = alarmTest || !breakfast || foregroundEnabled;
@@ -89,6 +124,21 @@ function getNotifications() {
             enforceAudibility: true,
             requestHardwareAudioVideoSynchronization: false,
           },
+        },
+      });
+      await notifications.setNotificationChannelAsync(COMMUNITY_NOTIFICATION_CHANNEL_ID, {
+        name: 'Messages des groupes',
+        description: 'Notifications des nouveaux messages dans vos communautés et groupes.',
+        importance: notifications.AndroidImportance.HIGH,
+        sound: COMMUNITY_NOTIFICATION_SOUND,
+        enableLights: true,
+        enableVibrate: true,
+        vibrationPattern: COMMUNITY_NOTIFICATION_VIBRATION_PATTERN,
+        lockscreenVisibility: notifications.AndroidNotificationVisibility.PUBLIC,
+        showBadge: true,
+        audioAttributes: {
+          usage: notifications.AndroidAudioUsage.NOTIFICATION,
+          contentType: notifications.AndroidAudioContentType.SONIFICATION,
         },
       });
     }
@@ -153,6 +203,59 @@ export async function testBreakfastAlarm(): Promise<{ ok: boolean; message: stri
   }
 }
 
+export async function triggerCommunityMessageNotification(options: {
+  communityId: string;
+  communityName: string;
+  newCount: number;
+  totalUnread: number;
+  type?: 'community-message' | 'community-message-test';
+}): Promise<{ ok: boolean; message: string }> {
+  try {
+    const { notifications, granted } = await ensureAlarmPermissionAndChannel();
+    if (!granted) {
+      return { ok: false, message: 'Autorisation de notification refusée dans Android.' };
+    }
+    const body = options.type === 'community-message-test'
+      ? 'Notification système native prête avec le son par défaut Android.'
+      : options.newCount === 1
+        ? `1 nouveau message${options.totalUnread > 1 ? ` (${options.totalUnread} non lus)` : ''}`
+        : `${options.newCount} nouveaux messages (${options.totalUnread} non lus)`;
+    await notifications.scheduleNotificationAsync({
+      content: {
+        title: options.communityName,
+        body,
+        sound: COMMUNITY_NOTIFICATION_SOUND,
+        vibrate: COMMUNITY_NOTIFICATION_VIBRATION_PATTERN,
+        priority: notifications.AndroidNotificationPriority.HIGH,
+        data: {
+          type: options.type ?? 'community-message',
+          communityId: options.communityId,
+        },
+      },
+      trigger: Platform.OS === 'android' ? { channelId: COMMUNITY_NOTIFICATION_CHANNEL_ID } : null,
+    });
+    return { ok: true, message: 'Notification groupe envoyée avec le son système natif Android.' };
+  } catch (error) {
+    console.warn('[community-push] triggerCommunityMessageNotification failed:', error);
+    return {
+      ok: false,
+      message: error instanceof Error && error.message
+        ? `Impossible d’envoyer la notification groupe : ${error.message}`
+        : 'Impossible de déclencher la notification groupe sur cet appareil.',
+    };
+  }
+}
+
+export async function testCommunityNotification(): Promise<{ ok: boolean; message: string }> {
+  return triggerCommunityMessageNotification({
+    communityId: '',
+    communityName: 'Test · Communautés & Groupes',
+    newCount: 1,
+    totalUnread: 1,
+    type: 'community-message-test',
+  });
+}
+
 async function markBreakfastSeen(breakfastId: string): Promise<void> {
   if (!breakfastId) return;
   const run = seenQueue.catch(() => {}).then(async () => {
@@ -214,11 +317,25 @@ export async function signOutWithBreakfastPushCleanup(signOut: () => Promise<voi
   }
 }
 
-export function useBreakfastPush(enabled: boolean, refreshBreakfasts: () => void) {
+export function useBreakfastPush(
+  enabled: boolean,
+  refreshBreakfasts: () => void,
+  communityOptions?: {
+    enabled: boolean;
+    onMessageReceived?: (communityId?: string) => void;
+    onOpenCommunity?: (communityId: string) => void;
+  },
+) {
+  const communityEnabled = communityOptions?.enabled ?? true;
+  const onCommunityMessage = communityOptions?.onMessageReceived;
+  const onOpenCommunity = communityOptions?.onOpenCommunity;
+
   useEffect(() => {
     foregroundEnabled = enabled;
-    if (!enabled) {
-      setPushState('idle', 'Alertes Breakfast désactivées.');
+    communityForegroundEnabled = communityEnabled;
+    const anyPushEnabled = enabled || communityEnabled;
+    if (!anyPushEnabled) {
+      setPushState('idle', 'Alertes Breakfast et groupes désactivées.');
       return;
     }
 
@@ -239,7 +356,7 @@ export function useBreakfastPush(enabled: boolean, refreshBreakfasts: () => void
     let registered = false;
     let removeListeners: (() => void) | undefined;
 
-    setPushState('registering', 'Activation du canal d’alarme Breakfast…');
+    setPushState('registering', 'Activation des canaux de notification…');
 
     void getNotifications().then(notifications => {
       if (!active) return;
@@ -287,10 +404,19 @@ export function useBreakfastPush(enabled: boolean, refreshBreakfasts: () => void
             void markBreakfastSeen(data.breakfastId);
           }
           refreshBreakfasts();
+        } else if (data?.type === 'community-message') {
+          const communityId = typeof data.communityId === 'string' ? data.communityId : undefined;
+          if (communityId) recordRemoteCommunityPush(communityId);
+          onCommunityMessage?.(communityId);
         }
       });
       const responseListener = notifications.addNotificationResponseReceivedListener(response => {
-        if (response.notification.request.content.data?.type === 'breakfast-published') refreshBreakfasts();
+        const data = response.notification.request.content.data;
+        if (data?.type === 'breakfast-published') {
+          refreshBreakfasts();
+        } else if (data?.type === 'community-message' && typeof data.communityId === 'string' && data.communityId) {
+          onOpenCommunity?.(data.communityId);
+        }
       });
       removeListeners = () => {
         stateListener.remove();
@@ -311,5 +437,5 @@ export function useBreakfastPush(enabled: boolean, refreshBreakfasts: () => void
       foregroundEnabled = false;
       removeListeners?.();
     };
-  }, [enabled, refreshBreakfasts]);
+  }, [enabled, communityEnabled, refreshBreakfasts, onCommunityMessage, onOpenCommunity]);
 }
