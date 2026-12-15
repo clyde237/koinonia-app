@@ -25,11 +25,16 @@ import {
   Bell,
   BookOpen,
   Calendar,
+  Check,
   ChevronRight,
   CirclePlay,
   Clock3,
   Download,
   FileText,
+  Folder,
+  FolderPlus,
+  ListPlus,
+  ListVideo,
   Moon,
   Share2,
   Sparkles,
@@ -43,8 +48,22 @@ import { FiligraneWatermark } from './FiligraneWatermark';
 import type { BreakfastItem } from '../data/breakfasts';
 import { BreakfastVideoPlayer, type BreakfastPlayback } from './BreakfastVideoPlayer';
 import { BreakfastCardActions } from './BreakfastCardActions';
+import { BreakfastSequenceBar } from './BreakfastSequenceBar';
+import {
+  BreakfastPlaylistsView,
+  BreakfastQueueView,
+  PlaylistPickerModal,
+} from './BreakfastCollectionsViews';
 import type { DownloadRequest } from './DownloadModal';
 import { breakfastLoadingLabel, formatBreakfastShare, getBreakfastArchive, hasBreakfastVideo, resolveActiveVideoBreakfast } from '../lib/breakfast-api';
+import {
+  EMPTY_BREAKFAST_COLLECTIONS,
+  addToBreakfastQueue,
+  removeFromBreakfastQueue,
+  resolvePlayableSequenceBreakfasts,
+  type BreakfastCollectionsState,
+  type PlaybackSequence,
+} from '../lib/breakfast-collections';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 
@@ -61,9 +80,26 @@ type Props = {
   onOpenNotifications?: () => void;
   unreadNotifCount?: number;
   initialTab?: 'watch' | 'read';
+  modeRequest?: {
+    revision: number;
+    mode: 'watch' | 'read' | 'queue' | 'playlists';
+    playlistId?: string;
+  };
   initialBreakfastId?: string;
   watchingId?: string;
   onWatchingIdChange?: (id?: string) => void;
+  collections?: BreakfastCollectionsState;
+  onUpdateCollections?: (updater: (prev: BreakfastCollectionsState) => BreakfastCollectionsState) => void;
+  playbackSequence?: PlaybackSequence | null;
+  onStartSequence?: (params: {
+    kind: 'queue' | 'playlist';
+    itemIds: string[];
+    startIndex?: number;
+    playlistId?: string;
+    playlistName?: string;
+  }) => BreakfastItem | null;
+  onStepSequence?: (delta: 1 | -1) => BreakfastItem | null;
+  onStopSequence?: () => void;
   navHeight?: number;
   onDetailOpenChange?: (open: boolean) => void;
 };
@@ -149,9 +185,16 @@ export function BreakfastsScreen({
   onOpenNotifications,
   unreadNotifCount,
   initialTab = 'watch',
+  modeRequest,
   initialBreakfastId,
   watchingId: controlledWatchingId,
   onWatchingIdChange,
+  collections: parentCollections,
+  onUpdateCollections,
+  playbackSequence = null,
+  onStartSequence,
+  onStepSequence,
+  onStopSequence,
   navHeight = 80,
   onDetailOpenChange,
 }: Props) {
@@ -164,10 +207,26 @@ export function BreakfastsScreen({
 
   // Mode actif : 'watch' (« Regarder » par défaut selon le cadrage MVP) ou 'read' (« Lire »)
   const [activeMode, setActiveMode] = useState<'watch' | 'read'>(initialTab);
+  const [feedMode, setFeedMode] = useState<'watch' | 'read' | 'queue' | 'playlists'>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState('Tous');
   const [readingId, setReadingId] = useState(initialTab === 'read' ? initialBreakfastId : undefined);
   const [localWatchingId, setLocalWatchingId] = useState(initialTab === 'watch' ? initialBreakfastId : undefined);
+  const [localCollections, setLocalCollections] = useState<BreakfastCollectionsState>(EMPTY_BREAKFAST_COLLECTIONS);
+  const collections = parentCollections ?? localCollections;
+  const updateCollections = onUpdateCollections ?? setLocalCollections;
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+  const [playlistPickerItem, setPlaylistPickerItem] = useState<BreakfastItem | null>(null);
+
+  useEffect(() => {
+    if (!modeRequest?.revision) return;
+    setFeedMode(modeRequest.mode);
+    if (modeRequest.mode === 'watch' || modeRequest.mode === 'read') {
+      setActiveMode(modeRequest.mode);
+    } else if (modeRequest.mode === 'playlists' && modeRequest.playlistId) {
+      setSelectedPlaylistId(modeRequest.playlistId);
+    }
+  }, [modeRequest?.revision, modeRequest?.mode, modeRequest?.playlistId]);
   const isControlledWatching = onWatchingIdChange !== undefined;
   const watchingId = isControlledWatching ? controlledWatchingId : localWatchingId;
   const setWatchingId = (nextId?: string) => {
@@ -185,8 +244,31 @@ export function BreakfastsScreen({
   const selectedBreakfast = dailyBreakfast && readingId === dailyBreakfast.id
     ? dailyBreakfast
     : breakfasts.find(item => item.id === readingId);
-  const heroBreakfast = activeMode === 'watch' ? playingBreakfast : readingBreakfast;
-  const showPlayer = Boolean(activeMode === 'watch' && heroBreakfast && hasBreakfastVideo(heroBreakfast));
+  const heroBreakfast = activeMode === 'watch' || feedMode === 'queue' || feedMode === 'playlists'
+    ? playingBreakfast
+    : readingBreakfast;
+  const showPlayer = Boolean((activeMode === 'watch' || playbackSequence) && heroBreakfast && hasBreakfastVideo(heroBreakfast));
+  const queuedPlayableCount = useMemo(
+    () => resolvePlayableSequenceBreakfasts(collections.queueIds, breakfasts).length,
+    [collections.queueIds, breakfasts],
+  );
+  const queuedIdSet = useMemo(() => new Set(collections.queueIds), [collections.queueIds]);
+  const launchSequence = (params: {
+    kind: 'queue' | 'playlist';
+    itemIds: string[];
+    startIndex?: number;
+    playlistId?: string;
+    playlistName?: string;
+  }) => {
+    setActiveMode('watch');
+    if (onStartSequence) {
+      onStartSequence(params);
+    } else if (params.itemIds.length > 0) {
+      const idx = Math.max(0, Math.min(params.startIndex ?? 0, params.itemIds.length - 1));
+      setWatchingId(params.itemIds[idx]);
+    }
+    feedRef.current?.scrollTo({ y: 0, animated: true });
+  };
   const categories = useMemo(() => {
     const dynamicTags = Array.from(new Set(breakfasts.flatMap(item => item.tags)));
     return ['Tous', ...dynamicTags];
@@ -199,6 +281,12 @@ export function BreakfastsScreen({
       onDetailOpenChange(!!selectedBreakfast);
     }
   }, [selectedBreakfast, onDetailOpenChange]);
+
+  useEffect(() => {
+    if (playbackSequence && selectedBreakfast && activeMode === 'watch' && playingBreakfast && playingBreakfast.id !== selectedBreakfast.id) {
+      setReadingId(playingBreakfast.id);
+    }
+  }, [playbackSequence, selectedBreakfast, activeMode, playingBreakfast]);
 
   // Gestion du retour physique Android
   useEffect(() => {
@@ -246,9 +334,11 @@ export function BreakfastsScreen({
 
   // Breakfast du jour à la une (affiché si pas de recherche spécifique ou s'il fait partie des résultats)
   const showHero = Boolean(heroBreakfast) && (
-    (showPlayer && !!watchingId)
-    || (!searchQuery.trim() && selectedTag === 'Tous')
-    || filteredBreakfasts.some(item => item.id === heroBreakfast?.id)
+    (showPlayer && (!!watchingId || !!playbackSequence))
+    || ((feedMode === 'watch' || feedMode === 'read') && (
+      (!searchQuery.trim() && selectedTag === 'Tous')
+      || filteredBreakfasts.some(item => item.id === heroBreakfast?.id)
+    ))
   );
 
   const archiveBreakfasts = getBreakfastArchive(filteredBreakfasts, heroBreakfast?.id);
@@ -269,10 +359,10 @@ export function BreakfastsScreen({
     setReadingId(item.id);
   };
 
-  if (selectedBreakfast) {
-    return (
-      <View style={s.root}>
-        <FiligraneWatermark opacity={0.15} />
+  return (
+    <View style={s.root}>
+      <FiligraneWatermark opacity={0.15} />
+      {selectedBreakfast ? (
         <View style={s.grow}>
           {/* Header du détail */}
           <View style={s.detailHeader}>
@@ -385,6 +475,51 @@ export function BreakfastsScreen({
                   />
                 </View>
 
+                {playbackSequence && onStepSequence && onStopSequence && (
+                  <View style={{ paddingHorizontal: 20 }}>
+                    <BreakfastSequenceBar
+                      sequence={playbackSequence}
+                      breakfasts={breakfasts}
+                      onPrevious={() => { onStepSequence(-1); }}
+                      onNext={() => { onStepSequence(1); }}
+                      onStop={onStopSequence}
+                    />
+                  </View>
+                )}
+
+                {hasBreakfastVideo(selectedBreakfast) && (
+                  <View style={s.detailCollectionRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        const inQueue = queuedIdSet.has(selectedBreakfast.id);
+                        updateCollections(prev =>
+                          inQueue
+                            ? removeFromBreakfastQueue(prev, selectedBreakfast.id)
+                            : addToBreakfastQueue(prev, selectedBreakfast.id, 'end'),
+                        );
+                      }}
+                      style={({ pressed }) => [s.collectionChip, queuedIdSet.has(selectedBreakfast.id) && s.collectionChipActive, pressed && s.pressed]}
+                    >
+                      {queuedIdSet.has(selectedBreakfast.id)
+                        ? <Check size={14} color={c.action} strokeWidth={2.4} />
+                        : <ListPlus size={14} color={c.text} strokeWidth={2} />}
+                      <Text style={[s.collectionChipText, queuedIdSet.has(selectedBreakfast.id) && s.collectionChipTextActive]}>
+                        {queuedIdSet.has(selectedBreakfast.id) ? 'Dans la file' : 'Ajouter à la file'}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setPlaylistPickerItem(selectedBreakfast)}
+                      style={({ pressed }) => [s.collectionChip, pressed && s.pressed]}
+                    >
+                      <FolderPlus size={14} color={c.text} strokeWidth={2} />
+                      <Text style={s.collectionChipText}>Ajouter à une playlist</Text>
+                    </Pressable>
+                  </View>
+                )}
+
                 {/* Métadonnées et actions de la vidéo */}
                 <View style={s.detailContent}>
                   <View style={s.tagRow}>
@@ -484,14 +619,8 @@ export function BreakfastsScreen({
             )}
           </ScrollView>
         </View>
-      </View>
-    );
-  }
-
-  // --- RENDU : PAGE PRINCIPALE BREAKFASTS ---
-  return (
-    <View style={s.root}>
-      <FiligraneWatermark opacity={0.15} />
+      ) : (
+      /* --- RENDU : PAGE PRINCIPALE BREAKFASTS --- */
       <View style={s.grow}>
         <ScrollView
           ref={feedRef}
@@ -524,28 +653,31 @@ export function BreakfastsScreen({
             />
           </View>
 
-          {/* Deux onglets : « Regarder » (vidéos, par défaut) et « Lire » (méditations écrites) */}
+          {/* Deux onglets principaux : « Regarder » et « Lire » */}
           <View accessibilityRole="tablist" style={s.tabsContainer}>
             <Pressable
               accessibilityRole="tab"
               accessibilityLabel="Onglet Regarder, vidéos"
-              accessibilityState={{ selected: activeMode === 'watch' }}
-              onPress={() => setActiveMode('watch')}
+              accessibilityState={{ selected: feedMode === 'watch' }}
+              onPress={() => {
+                setActiveMode('watch');
+                setFeedMode('watch');
+              }}
               style={({ pressed }) => [
                 s.modeTab,
-                activeMode === 'watch' && s.modeTabActive,
+                feedMode === 'watch' && s.modeTabActive,
                 pressed && s.pressed,
               ]}
             >
               <CirclePlay
                 size={18}
-                color={activeMode === 'watch' ? (isDark ? c.onHeroAction : '#FFFFFF') : c.muted}
+                color={feedMode === 'watch' ? (isDark ? c.onHeroAction : '#FFFFFF') : c.muted}
                 strokeWidth={2}
               />
               <Text
                 style={[
                   s.modeTabLabel,
-                  activeMode === 'watch' && s.modeTabLabelActive,
+                  feedMode === 'watch' && s.modeTabLabelActive,
                 ]}
               >
                 Regarder
@@ -555,23 +687,26 @@ export function BreakfastsScreen({
             <Pressable
               accessibilityRole="tab"
               accessibilityLabel="Onglet Lire, méditations écrites"
-              accessibilityState={{ selected: activeMode === 'read' }}
-              onPress={() => setActiveMode('read')}
+              accessibilityState={{ selected: feedMode === 'read' }}
+              onPress={() => {
+                setActiveMode('read');
+                setFeedMode('read');
+              }}
               style={({ pressed }) => [
                 s.modeTab,
-                activeMode === 'read' && s.modeTabActive,
+                feedMode === 'read' && s.modeTabActive,
                 pressed && s.pressed,
               ]}
             >
               <BookOpen
                 size={18}
-                color={activeMode === 'read' ? (isDark ? c.onHeroAction : '#FFFFFF') : c.muted}
+                color={feedMode === 'read' ? (isDark ? c.onHeroAction : '#FFFFFF') : c.muted}
                 strokeWidth={2}
               />
               <Text
                 style={[
                   s.modeTabLabel,
-                  activeMode === 'read' && s.modeTabLabelActive,
+                  feedMode === 'read' && s.modeTabLabelActive,
                 ]}
               >
                 Lire
@@ -579,7 +714,67 @@ export function BreakfastsScreen({
             </Pressable>
           </View>
 
+          {/* Deux modes de lecture continue : File d’attente et Playlists (dossiers) */}
+          <View accessibilityRole="tablist" style={s.sequenceTabsRow}>
+            <Pressable
+              accessibilityRole="tab"
+              accessibilityLabel={`Mode File d’attente, ${queuedPlayableCount} Breakfasts`}
+              accessibilityState={{ selected: feedMode === 'queue' }}
+              onPress={() => setFeedMode('queue')}
+              style={({ pressed }) => [
+                s.sequenceTabBtn,
+                feedMode === 'queue' && s.sequenceTabBtnActive,
+                pressed && s.pressed,
+              ]}
+            >
+              <ListVideo
+                size={16}
+                color={feedMode === 'queue' ? (isDark ? c.onHeroAction : '#FFFFFF') : c.action}
+                strokeWidth={2}
+              />
+              <Text style={[s.sequenceTabLabel, feedMode === 'queue' && s.sequenceTabLabelActive]}>
+                File d’attente
+              </Text>
+              {queuedPlayableCount > 0 && (
+                <View style={[s.sequenceCountPill, feedMode === 'queue' && s.sequenceCountPillActive]}>
+                  <Text style={[s.sequenceCountText, feedMode === 'queue' && s.sequenceCountTextActive]}>
+                    {queuedPlayableCount}
+                  </Text>
+                </View>
+              )}
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="tab"
+              accessibilityLabel={`Mode Playlists, ${collections.playlists.length} dossiers`}
+              accessibilityState={{ selected: feedMode === 'playlists' }}
+              onPress={() => setFeedMode('playlists')}
+              style={({ pressed }) => [
+                s.sequenceTabBtn,
+                feedMode === 'playlists' && s.sequenceTabBtnActive,
+                pressed && s.pressed,
+              ]}
+            >
+              <Folder
+                size={16}
+                color={feedMode === 'playlists' ? (isDark ? c.onHeroAction : '#FFFFFF') : c.action}
+                strokeWidth={2}
+              />
+              <Text style={[s.sequenceTabLabel, feedMode === 'playlists' && s.sequenceTabLabelActive]}>
+                Playlists
+              </Text>
+              {collections.playlists.length > 0 && (
+                <View style={[s.sequenceCountPill, feedMode === 'playlists' && s.sequenceCountPillActive]}>
+                  <Text style={[s.sequenceCountText, feedMode === 'playlists' && s.sequenceCountTextActive]}>
+                    {collections.playlists.length}
+                  </Text>
+                </View>
+              )}
+            </Pressable>
+          </View>
+
           {/* Chips thématiques / Filtres */}
+          {(feedMode === 'watch' || feedMode === 'read') && (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -613,6 +808,7 @@ export function BreakfastsScreen({
               );
             })}
           </ScrollView>
+          )}
 
           {showHero && heroBreakfast && (
             <View style={s.heroSection}>
@@ -668,10 +864,82 @@ export function BreakfastsScreen({
                   </>
                 )}
               </View>
+
+              {playbackSequence && onStepSequence && onStopSequence && (
+                <BreakfastSequenceBar
+                  sequence={playbackSequence}
+                  breakfasts={breakfasts}
+                  onPrevious={() => { onStepSequence(-1); }}
+                  onNext={() => { onStepSequence(1); }}
+                  onStop={onStopSequence}
+                  onOpenMode={(mode, playlistId) => {
+                    if (mode === 'playlist') {
+                      setFeedMode('playlists');
+                      if (playlistId) setSelectedPlaylistId(playlistId);
+                    } else {
+                      setFeedMode('queue');
+                    }
+                  }}
+                />
+              )}
+
+              {hasBreakfastVideo(heroBreakfast) && feedMode === 'watch' && (
+                <View style={s.heroCollectionRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      const inQueue = queuedIdSet.has(heroBreakfast.id);
+                      updateCollections(prev =>
+                        inQueue
+                          ? removeFromBreakfastQueue(prev, heroBreakfast.id)
+                          : addToBreakfastQueue(prev, heroBreakfast.id, 'end'),
+                      );
+                    }}
+                    style={({ pressed }) => [s.collectionChip, queuedIdSet.has(heroBreakfast.id) && s.collectionChipActive, pressed && s.pressed]}
+                  >
+                    {queuedIdSet.has(heroBreakfast.id)
+                      ? <Check size={14} color={c.action} strokeWidth={2.4} />
+                      : <ListPlus size={14} color={c.text} strokeWidth={2} />}
+                    <Text style={[s.collectionChipText, queuedIdSet.has(heroBreakfast.id) && s.collectionChipTextActive]}>
+                      {queuedIdSet.has(heroBreakfast.id) ? 'Dans la file' : 'Ajouter à la file'}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setPlaylistPickerItem(heroBreakfast)}
+                    style={({ pressed }) => [s.collectionChip, pressed && s.pressed]}
+                  >
+                    <FolderPlus size={14} color={c.text} strokeWidth={2} />
+                    <Text style={s.collectionChipText}>Ajouter à une playlist</Text>
+                  </Pressable>
+                </View>
+              )}
             </View>
           )}
 
-          {/* LISTE HISTORIQUE / RÉSULTATS */}
+          {feedMode === 'queue' ? (
+            <BreakfastQueueView
+              breakfasts={breakfasts}
+              collections={collections}
+              onUpdateCollections={updateCollections}
+              playbackSequence={playbackSequence}
+              activeWatchingId={heroBreakfast?.id}
+              onStartSequence={launchSequence}
+            />
+          ) : feedMode === 'playlists' ? (
+            <BreakfastPlaylistsView
+              breakfasts={breakfasts}
+              collections={collections}
+              onUpdateCollections={updateCollections}
+              selectedPlaylistId={selectedPlaylistId}
+              onSelectPlaylistId={setSelectedPlaylistId}
+              playbackSequence={playbackSequence}
+              activeWatchingId={heroBreakfast?.id}
+              onStartSequence={launchSequence}
+            />
+          ) : (
+          /* LISTE HISTORIQUE / RÉSULTATS */
           <View style={s.archiveSection}>
             <View style={s.archiveHeadingRow}>
               <Text accessibilityRole="header" style={s.archiveTitle}>
@@ -737,75 +1005,122 @@ export function BreakfastsScreen({
               </View>
             ) : (
               // CARTES DES BREAKFASTS
-              archiveBreakfasts.map(item => (
-                <Pressable
-                  key={item.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={[item.title, item.date, item.duration].filter(Boolean).join(', ')}
-                  onPress={() => {
-                    if (activeMode === 'watch') {
-                      setWatchingId(item.id);
-                      feedRef.current?.scrollTo({ y: 0, animated: true });
-                    } else {
-                      openReading(item);
-                    }
-                  }}
-                  style={({ pressed }) => [s.cardItem, pressed && s.pressed]}
-                >
-                  {/* Miniature avec badge vidéo ou lecture */}
-                  <View style={s.thumbnailWrapper}>
-                    <HeroCoverBackground
-                      uri={
-                        activeMode === 'read'
-                          ? (item.coverUrl ?? item.thumbnailUrl)
-                          : (item.thumbnailUrl ?? item.coverUrl)
+              archiveBreakfasts.map(item => {
+                const canQueue = activeMode === 'watch' && hasBreakfastVideo(item);
+                const inQueue = canQueue && queuedIdSet.has(item.id);
+                return (
+                <View key={item.id} style={s.cardShell}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={[item.title, item.date, item.duration].filter(Boolean).join(', ')}
+                    onPress={() => {
+                      if (activeMode === 'watch') {
+                        setWatchingId(item.id);
+                        feedRef.current?.scrollTo({ y: 0, animated: true });
+                      } else {
+                        openReading(item);
                       }
-                      style={s.thumbnailImage}
-                    />
-                    <LinearGradient
-                      pointerEvents="none"
-                      colors={['transparent', 'rgba(8,23,24,0.6)']}
-                      style={StyleSheet.absoluteFill}
-                    />
-                    <View style={s.thumbBadge}>
-                      {activeMode === 'watch' ? (
-                        <CirclePlay size={16} color="#FFFFFF" strokeWidth={2} />
-                      ) : (
-                        <BookOpen size={14} color="#FFFFFF" strokeWidth={2} />
-                      )}
-                      <Text style={s.thumbBadgeText}>
-                        {activeMode === 'watch' ? item.duration : item.readTime}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {/* Informations texte */}
-                  <View style={s.cardInfo}>
-                    {(!!(item.date || item.scriptureRef) || (dailyBreakfast && item.id === dailyBreakfast.id)) && (
-                      <View style={s.cardMetaRow}>
-                        {dailyBreakfast && item.id === dailyBreakfast.id && (
-                          <View style={s.dailyListBadge}>
-                            <Text style={s.dailyListBadgeText}>Breakfast du jour</Text>
-                          </View>
+                    }}
+                    style={({ pressed }) => [s.cardItemInner, pressed && s.pressed]}
+                  >
+                    {/* Miniature avec badge vidéo ou lecture */}
+                    <View style={s.thumbnailWrapper}>
+                      <HeroCoverBackground
+                        uri={
+                          activeMode === 'read'
+                            ? (item.coverUrl ?? item.thumbnailUrl)
+                            : (item.thumbnailUrl ?? item.coverUrl)
+                        }
+                        style={s.thumbnailImage}
+                      />
+                      <LinearGradient
+                        pointerEvents="none"
+                        colors={['transparent', 'rgba(8,23,24,0.6)']}
+                        style={StyleSheet.absoluteFill}
+                      />
+                      <View style={s.thumbBadge}>
+                        {activeMode === 'watch' ? (
+                          <CirclePlay size={16} color="#FFFFFF" strokeWidth={2} />
+                        ) : (
+                          <BookOpen size={14} color="#FFFFFF" strokeWidth={2} />
                         )}
-                        {!!item.date && <Text style={s.cardDate}>{item.date}</Text>}
-                        {!!item.scriptureRef && <Text style={s.cardScripture}>{item.scriptureRef}</Text>}
+                        <Text style={s.thumbBadgeText}>
+                          {activeMode === 'watch' ? item.duration : item.readTime}
+                        </Text>
                       </View>
-                    )}
-                    <Text numberOfLines={2} style={s.cardTitle}>
-                      {item.title}
-                    </Text>
-                    {!!item.summary && <Text numberOfLines={2} style={s.cardSummary}>{item.summary}</Text>}
-                  </View>
+                    </View>
 
-                  <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />
-                </Pressable>
-              ))
+                    {/* Informations texte */}
+                    <View style={s.cardInfo}>
+                      {(!!(item.date || item.scriptureRef) || (dailyBreakfast && item.id === dailyBreakfast.id)) && (
+                        <View style={s.cardMetaRow}>
+                          {dailyBreakfast && item.id === dailyBreakfast.id && (
+                            <View style={s.dailyListBadge}>
+                              <Text style={s.dailyListBadgeText}>Breakfast du jour</Text>
+                            </View>
+                          )}
+                          {!!item.date && <Text style={s.cardDate}>{item.date}</Text>}
+                          {!!item.scriptureRef && <Text style={s.cardScripture}>{item.scriptureRef}</Text>}
+                        </View>
+                      )}
+                      <Text numberOfLines={2} style={s.cardTitle}>
+                        {item.title}
+                      </Text>
+                      {!!item.summary && <Text numberOfLines={2} style={s.cardSummary}>{item.summary}</Text>}
+                    </View>
+
+                    <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />
+                  </Pressable>
+
+                  {canQueue && (
+                    <View style={s.cardCollectionActions}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={inQueue ? `Retirer ${item.title} de la file` : `Ajouter ${item.title} à la file d’attente`}
+                        onPress={() => {
+                          updateCollections(prev =>
+                            inQueue
+                              ? removeFromBreakfastQueue(prev, item.id)
+                              : addToBreakfastQueue(prev, item.id, 'end'),
+                          );
+                        }}
+                        style={({ pressed }) => [s.collectionChip, inQueue && s.collectionChipActive, pressed && s.pressed]}
+                      >
+                        {inQueue
+                          ? <Check size={13} color={c.action} strokeWidth={2.4} />
+                          : <ListPlus size={13} color={c.text} strokeWidth={2} />}
+                        <Text style={[s.collectionChipText, inQueue && s.collectionChipTextActive]}>
+                          {inQueue ? 'Dans la file' : 'Ajouter à la file'}
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Ajouter ${item.title} à une playlist`}
+                        onPress={() => setPlaylistPickerItem(item)}
+                        style={({ pressed }) => [s.collectionChip, pressed && s.pressed]}
+                      >
+                        <FolderPlus size={13} color={c.text} strokeWidth={2} />
+                        <Text style={s.collectionChipText}>Playlist</Text>
+                      </Pressable>
+                    </View>
+                  )}
+                </View>
+                );
+              })
             )}
           </View>
+          )}
         </ScrollView>
       </View>
+      )}
 
+      <PlaylistPickerModal
+        breakfast={playlistPickerItem}
+        collections={collections}
+        onUpdateCollections={updateCollections}
+        onClose={() => setPlaylistPickerItem(null)}
+      />
 
     </View>
   );
@@ -868,7 +1183,60 @@ function createBreakfastStyles(c: ThemeColors, isDark: boolean) {
     backgroundColor: isDark ? c.surfaceRaised : '#EAE6DC',
     borderRadius: 28,
     padding: 4,
-    marginBottom: 16,
+    marginBottom: 10,
+  },
+  sequenceTabsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 14,
+  },
+  sequenceTabBtn: {
+    flex: 1,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: c.surface,
+    borderWidth: 1,
+    borderColor: c.divider,
+  },
+  sequenceTabBtnActive: {
+    backgroundColor: c.action,
+    borderColor: c.action,
+  },
+  sequenceTabLabel: {
+    fontFamily: fonts.heading,
+    fontSize: 13,
+    lineHeight: 18,
+    color: c.text,
+  },
+  sequenceTabLabelActive: {
+    color: isDark ? c.onHeroAction : '#FFFFFF',
+  },
+  sequenceCountPill: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    backgroundColor: c.mint,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sequenceCountPillActive: {
+    backgroundColor: 'rgba(255,255,255,0.22)',
+  },
+  sequenceCountText: {
+    fontFamily: fonts.bold,
+    fontSize: 11,
+    color: c.action,
+  },
+  sequenceCountTextActive: {
+    color: isDark ? c.onHeroAction : '#FFFFFF',
   },
   modeTab: {
     flex: 1,
@@ -1024,6 +1392,63 @@ function createBreakfastStyles(c: ThemeColors, isDark: boolean) {
   clearFilterText: {
     fontFamily: fonts.medium,
     fontSize: 13,
+    color: c.action,
+  },
+  cardShell: {
+    backgroundColor: c.surface,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: c.divider,
+    overflow: 'hidden',
+  },
+  cardItemInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    gap: 12,
+  },
+  cardCollectionActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingBottom: 10,
+    paddingTop: 2,
+  },
+  heroCollectionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  detailCollectionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 20,
+    marginTop: 12,
+  },
+  collectionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 12,
+    backgroundColor: isDark ? c.surfaceRaised : '#F4F1EA',
+    borderWidth: 1,
+    borderColor: c.divider,
+  },
+  collectionChipActive: {
+    backgroundColor: c.mint,
+    borderColor: c.action,
+  },
+  collectionChipText: {
+    fontFamily: fonts.heading,
+    fontSize: 12,
+    color: c.text,
+  },
+  collectionChipTextActive: {
     color: c.action,
   },
   cardItem: {

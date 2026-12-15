@@ -62,7 +62,19 @@ import {
   loadBreakfastCatalogue,
   resolveActiveVideoBreakfast,
 } from '../lib/breakfast-api';
+import {
+  EMPTY_BREAKFAST_COLLECTIONS,
+  loadBreakfastCollections,
+  saveBreakfastCollections,
+  startSequenceFromIds,
+  stepPlaybackSequence,
+  syncSequenceWithCollections,
+  type BreakfastCollectionsState,
+  type PlaybackSequence,
+} from '../lib/breakfast-collections';
+import { buildBreakfastMediaMetadata } from '../lib/breakfast-playback';
 import { BreakfastVideoPlayer, useBreakfastPlayer } from './BreakfastVideoPlayer';
+import { BreakfastSequenceBar } from './BreakfastSequenceBar';
 import { BreakfastCardActions } from './BreakfastCardActions';
 import { BreakfastDefaultBackdrop } from './BreakfastDefaultBackdrop';
 import { DownloadModal, type DownloadRequest } from './DownloadModal';
@@ -242,6 +254,13 @@ export function HomeScreen(props: Props) {
   const [watchingBreakfastId, setWatchingBreakfastId] = useState<string | undefined>(undefined);
   const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(undefined);
   const [breakfastInitialTab, setBreakfastInitialTab] = useState<'watch' | 'read'>('watch');
+  const [breakfastModeRequest, setBreakfastModeRequest] = useState<{
+    revision: number;
+    mode: 'watch' | 'read' | 'queue' | 'playlists';
+    playlistId?: string;
+  }>({ revision: 0, mode: 'watch' });
+  const [collections, setCollections] = useState<BreakfastCollectionsState>(EMPTY_BREAKFAST_COLLECTIONS);
+  const [playbackSequence, setPlaybackSequence] = useState<PlaybackSequence | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
@@ -297,17 +316,123 @@ export function HomeScreen(props: Props) {
     [liveNotifications],
   );
   const playback = useBreakfastPlayer();
+  const collectionsRef = useRef(collections);
+  collectionsRef.current = collections;
+  const sequenceRef = useRef(playbackSequence);
+  sequenceRef.current = playbackSequence;
+  const breakfastsRef = useRef(breakfasts);
+  breakfastsRef.current = breakfasts;
+  const dailyBreakfastRef = useRef(fullDailyBreakfast);
+  dailyBreakfastRef.current = fullDailyBreakfast;
+
   const dailyVerseDisplay = useMemo(
     () => resolveHomeDailyVerseDisplay(fullDailyBreakfast, dailyVerse),
     [fullDailyBreakfast, dailyVerse],
   );
-  const selectWatchingBreakfast = (nextId?: string) => {
-    const normalized = nextId && nextId !== fullDailyBreakfast?.id ? nextId : undefined;
-    if (!normalized && fullDailyBreakfast && !hasBreakfastVideo(fullDailyBreakfast)) {
+  const selectWatchingBreakfast = useCallback((nextId?: string, preserveSequence = false) => {
+    const daily = dailyBreakfastRef.current;
+    const normalized = nextId && nextId !== daily?.id ? nextId : undefined;
+    if (!preserveSequence) {
+      setPlaybackSequence(null);
+    }
+    if (!normalized && daily && !hasBreakfastVideo(daily)) {
       playback.player.pause();
     }
     setWatchingBreakfastId(normalized);
-  };
+  }, [playback.player]);
+
+  const updateCollections = useCallback((updater: (prev: BreakfastCollectionsState) => BreakfastCollectionsState) => {
+    setCollections(prev => {
+      const next = updater(prev);
+      void saveBreakfastCollections(props.readerId, next);
+      setPlaybackSequence(currentSeq => syncSequenceWithCollections(currentSeq, next, breakfastsRef.current));
+      return next;
+    });
+  }, [props.readerId]);
+
+  const playResolvedSequenceItem = useCallback((sequence: PlaybackSequence, activeItem: BreakfastItem, restartIfSame = false) => {
+    setPlaybackSequence(sequence);
+    const daily = dailyBreakfastRef.current;
+    const normalized = activeItem.id !== daily?.id ? activeItem.id : undefined;
+    setWatchingBreakfastId(normalized);
+    const uri = activeItem.localVideoUri ?? activeItem.videoUrl;
+    if (uri) {
+      const currentActiveId = watchingBreakfastId ?? daily?.id;
+      const isSameAsCurrent = currentActiveId === activeItem.id;
+      if (restartIfSame && isSameAsCurrent) {
+        try {
+          playback.player.currentTime = 0;
+          playback.player.play();
+          return;
+        } catch {}
+      }
+      void playback.load({
+        id: activeItem.id,
+        uri,
+        metadata: buildBreakfastMediaMetadata(activeItem),
+      }, restartIfSame).catch(() => {});
+    }
+  }, [playback, watchingBreakfastId]);
+
+  const handleStartSequence = useCallback((params: {
+    kind: 'queue' | 'playlist';
+    itemIds: string[];
+    startIndex?: number;
+    playlistId?: string;
+    playlistName?: string;
+  }): BreakfastItem | null => {
+    const started = startSequenceFromIds({
+      ...params,
+      catalogueItems: breakfastsRef.current,
+    });
+    if (!started) return null;
+    playResolvedSequenceItem(started.sequence, started.activeItem, true);
+    return started.activeItem;
+  }, [playResolvedSequenceItem]);
+
+  const handleStepSequence = useCallback((delta: 1 | -1): BreakfastItem | null => {
+    const current = sequenceRef.current;
+    if (!current) return null;
+    const stepped = stepPlaybackSequence(current, breakfastsRef.current, delta);
+    if (stepped.ended || !stepped.sequence || !stepped.activeItem) {
+      setPlaybackSequence(null);
+      return null;
+    }
+    playResolvedSequenceItem(stepped.sequence, stepped.activeItem, false);
+    return stepped.activeItem;
+  }, [playResolvedSequenceItem]);
+
+  const handleStopSequence = useCallback(() => {
+    setPlaybackSequence(null);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void loadBreakfastCollections(props.readerId).then(saved => {
+      if (active) setCollections(saved);
+    });
+    return () => { active = false; };
+  }, [props.readerId]);
+
+  useEffect(() => {
+    setPlaybackSequence(current => syncSequenceWithCollections(current, collectionsRef.current, breakfasts));
+  }, [breakfasts]);
+
+  useEffect(() => {
+    const subscription = playback.player.addListener('playToEnd', () => {
+      const current = sequenceRef.current;
+      if (!current) return;
+      const stepped = stepPlaybackSequence(current, breakfastsRef.current, 1);
+      if (stepped.ended || !stepped.sequence || !stepped.activeItem) {
+        setPlaybackSequence(null);
+        return;
+      }
+      playResolvedSequenceItem(stepped.sequence, stepped.activeItem, false);
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [playback.player, playResolvedSequenceItem]);
   const activeVideoBreakfast = watchingBreakfastId
     ? resolveActiveVideoBreakfast(breakfasts, fullDailyBreakfast, watchingBreakfastId)
     : undefined;
@@ -610,6 +735,7 @@ export function HomeScreen(props: Props) {
     }
     setSelectedBreakfastId(item.id);
     setBreakfastInitialTab(mode);
+    setBreakfastModeRequest(prev => ({ revision: prev.revision + 1, mode }));
     setCurrentScreen('breakfasts');
   };
   const profile = sheet?.kind === 'profile' || sheet?.kind === 'settings';
@@ -784,7 +910,25 @@ export function HomeScreen(props: Props) {
               )}
             </View>
 
-            {isPlayingArchiveOnHome && fullDailyBreakfast && (
+            {playbackSequence && (
+              <BreakfastSequenceBar
+                sequence={playbackSequence}
+                breakfasts={breakfasts}
+                onPrevious={() => { handleStepSequence(-1); }}
+                onNext={() => { handleStepSequence(1); }}
+                onStop={handleStopSequence}
+                onOpenMode={(mode, playlistId) => {
+                  setBreakfastModeRequest(prev => ({
+                    revision: prev.revision + 1,
+                    mode: mode === 'playlist' ? 'playlists' : 'queue',
+                    playlistId,
+                  }));
+                  setCurrentScreen('breakfasts');
+                }}
+              />
+            )}
+
+            {isPlayingArchiveOnHome && fullDailyBreakfast && !playbackSequence && (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Revenir au Breakfast du jour : ${fullDailyBreakfast.title}`}
@@ -931,9 +1075,16 @@ export function HomeScreen(props: Props) {
             onOpenNotifications={() => setIsNotifMenuOpen(true)}
             unreadNotifCount={unreadNotifCount}
             initialTab={breakfastInitialTab}
+            modeRequest={breakfastModeRequest}
             initialBreakfastId={selectedBreakfastId}
             watchingId={watchingBreakfastId}
             onWatchingIdChange={selectWatchingBreakfast}
+            collections={collections}
+            onUpdateCollections={updateCollections}
+            playbackSequence={playbackSequence}
+            onStartSequence={handleStartSequence}
+            onStepSequence={handleStepSequence}
+            onStopSequence={handleStopSequence}
             navHeight={navHeight}
             onDetailOpenChange={setIsDetailOpen}
           />
@@ -1024,7 +1175,9 @@ export function HomeScreen(props: Props) {
           } else if (tab === 'breakfasts') {
             syncBreakfasts(false);
             setSelectedBreakfastId(undefined);
-            setBreakfastInitialTab(homeHeroBreakfast && !hasHeroVideo ? 'read' : 'watch');
+            const targetMode = homeHeroBreakfast && !hasHeroVideo ? 'read' : 'watch';
+            setBreakfastInitialTab(targetMode);
+            setBreakfastModeRequest(prev => ({ revision: prev.revision + 1, mode: targetMode }));
             setCurrentScreen('breakfasts');
           } else if (tab === 'more') {
             setSheet({ kind: 'more' });
