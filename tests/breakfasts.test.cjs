@@ -777,3 +777,114 @@ test('breakfast playback passes media notification metadata and Android plugin a
   const appJson = JSON.parse(fs.readFileSync(path.join(__dirname, '../app.json'), 'utf8'));
   assert.ok(appJson.expo.plugins.includes('./plugins/withExpoVideoNotificationControls'));
 });
+
+test('breakfast queue and playlist folders support sequential playback from first to last without picking a start item', async t => {
+  const { files } = mockDownloads(t);
+  const {
+    EMPTY_BREAKFAST_COLLECTIONS,
+    addBreakfastToPlaylist,
+    addToBreakfastQueue,
+    clearBreakfastQueue,
+    createBreakfastPlaylist,
+    deleteBreakfastPlaylist,
+    loadBreakfastCollections,
+    moveBreakfastQueueItem,
+    movePlaylistBreakfast,
+    removeBreakfastFromPlaylist,
+    removeFromBreakfastQueue,
+    renameBreakfastPlaylist,
+    saveBreakfastCollections,
+    startSequenceFromIds,
+    stepPlaybackSequence,
+    syncSequenceWithCollections,
+  } = require('../lib/breakfast-collections.ts');
+
+  const items = [
+    { ...fixture, id: 'b1', title: 'Premier', videoUrl: 'https://example.test/b1.mp4', videoDurationSeconds: 180 },
+    { ...fixture, id: 'text-only', title: 'Lecture seule', format: 'text', videoUrl: undefined },
+    { ...fixture, id: 'b2', title: 'Deuxième', videoUrl: 'https://example.test/b2.mp4', videoDurationSeconds: 240 },
+    { ...fixture, id: 'b3', title: 'Troisième', videoUrl: 'https://example.test/b3.mp4', videoDurationSeconds: 120 },
+  ];
+
+  // 1. File d’attente : ajout, déduplication, réorganisation, enchaînement complet
+  let state = EMPTY_BREAKFAST_COLLECTIONS;
+  state = addToBreakfastQueue(state, 'b1');
+  state = addToBreakfastQueue(state, 'b2');
+  state = addToBreakfastQueue(state, 'b1');
+  assert.deepEqual(state.queueIds, ['b2', 'b1']);
+  state = moveBreakfastQueueItem(state, 'b1', 'up');
+  assert.deepEqual(state.queueIds, ['b1', 'b2']);
+  state = addToBreakfastQueue(state, 'b3', 'next', 'b1');
+  assert.deepEqual(state.queueIds, ['b1', 'b3', 'b2']);
+
+  const qStart = startSequenceFromIds({ kind: 'queue', itemIds: state.queueIds, catalogueItems: items });
+  assert.equal(qStart.activeItem.id, 'b1');
+  assert.equal(qStart.sequence.index, 0);
+  const qStep1 = stepPlaybackSequence(qStart.sequence, items, 1);
+  assert.equal(qStep1.activeItem.id, 'b3');
+  const qStep2 = stepPlaybackSequence(qStep1.sequence, items, 1);
+  assert.equal(qStep2.activeItem.id, 'b2');
+  const qEnd = stepPlaybackSequence(qStep2.sequence, items, 1);
+  assert.equal(qEnd.ended, true);
+  assert.equal(qEnd.sequence, null);
+
+  state = removeFromBreakfastQueue(state, 'b3');
+  assert.deepEqual(state.queueIds, ['b1', 'b2']);
+  state = clearBreakfastQueue(state);
+  assert.deepEqual(state.queueIds, []);
+
+  // 2. Playlists (dossiers) : création, ajout, réorganisation, lecture directe du 1er au dernier
+  const created = createBreakfastPlaylist(state, { name: 'Prière du matin', description: 'Série spéciale', id: 'pl-1' });
+  assert.ok(created);
+  state = created.state;
+  state = addBreakfastToPlaylist(state, 'pl-1', 'b1');
+  state = addBreakfastToPlaylist(state, 'pl-1', 'text-only');
+  state = addBreakfastToPlaylist(state, 'pl-1', 'b2');
+  state = addBreakfastToPlaylist(state, 'pl-1', 'b3');
+  state = movePlaylistBreakfast(state, 'pl-1', 'b3', 'up');
+  assert.deepEqual(state.playlists[0].itemIds, ['b1', 'text-only', 'b3', 'b2']);
+  state = renameBreakfastPlaylist(state, 'pl-1', 'Louange & Foi', 'Matins bénis');
+  assert.equal(state.playlists[0].name, 'Louange & Foi');
+
+  // Lancement sans choisir de Breakfast de départ -> commence automatiquement par le 1er (b1) jusqu’au dernier (b2)
+  const plStart = startSequenceFromIds({
+    kind: 'playlist',
+    playlistId: 'pl-1',
+    playlistName: state.playlists[0].name,
+    itemIds: state.playlists[0].itemIds,
+    catalogueItems: items,
+  });
+  assert.equal(plStart.activeItem.id, 'b1');
+  assert.deepEqual(plStart.sequence.itemIds, ['b1', 'b3', 'b2']);
+
+  // Synchronisation pendant la lecture lorsqu’on retire un élément à venir
+  state = removeBreakfastFromPlaylist(state, 'pl-1', 'b3');
+  const synced = syncSequenceWithCollections(plStart.sequence, state, items);
+  assert.deepEqual(synced.itemIds, ['b1', 'b2']);
+  assert.equal(synced.index, 0);
+
+  const plNext = stepPlaybackSequence(synced, items, 1);
+  assert.equal(plNext.activeItem.id, 'b2');
+  const plPrev = stepPlaybackSequence(plNext.sequence, items, -1);
+  assert.equal(plPrev.activeItem.id, 'b1');
+
+  // 3. Persistance locale et suppression de dossier
+  await saveBreakfastCollections('user-42', state);
+  const reloaded = await loadBreakfastCollections('user-42');
+  assert.equal(reloaded.playlists.length, 1);
+  assert.equal(reloaded.playlists[0].name, 'Louange & Foi');
+  assert.ok(files.size >= 0);
+
+  const deleted = deleteBreakfastPlaylist(reloaded, 'pl-1');
+  assert.equal(deleted.playlists.length, 0);
+
+  // 4. Vérification du câblage UI dans HomeScreen et BreakfastsScreen
+  const homeSrc = fs.readFileSync(path.join(__dirname, '../components/HomeScreen.tsx'), 'utf8');
+  const breakfastsSrc = fs.readFileSync(path.join(__dirname, '../components/BreakfastsScreen.tsx'), 'utf8');
+  const viewsSrc = fs.readFileSync(path.join(__dirname, '../components/BreakfastCollectionsViews.tsx'), 'utf8');
+  assert.ok(homeSrc.includes("addListener('playToEnd'"), 'HomeScreen must auto-advance sequence on playToEnd');
+  assert.ok(homeSrc.includes('BreakfastSequenceBar'), 'HomeScreen must render BreakfastSequenceBar');
+  assert.ok(breakfastsSrc.includes('BreakfastQueueView'), 'BreakfastsScreen must integrate BreakfastQueueView');
+  assert.ok(breakfastsSrc.includes('BreakfastPlaylistsView'), 'BreakfastsScreen must integrate BreakfastPlaylistsView');
+  assert.ok(viewsSrc.includes('handleLaunchPlaylist(pl, 0)'), 'Playlist card must allow launching directly from index 0');
+});
