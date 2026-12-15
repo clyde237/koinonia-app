@@ -33,14 +33,39 @@ function mockEnvironment(t) {
   });
 
   const store = new Map();
+  const uploads = [];
   const fsMock = {
     documentDirectory: 'file:///documents/',
+    FileSystemUploadType: { BINARY_CONTENT: 0, MULTIPART: 1 },
     async readAsStringAsync(uri) {
       if (!store.has(uri)) throw new Error('ENOENT');
       return store.get(uri);
     },
     async writeAsStringAsync(uri, content) {
       store.set(uri, content);
+    },
+    async uploadAsync(url, fileUri, options) {
+      uploads.push({ url, fileUri, options });
+      return {
+        status: 201,
+        headers: {},
+        mimeType: 'application/json',
+        body: JSON.stringify({
+          item: {
+            id: 'v1',
+            communityId: 'intercession',
+            senderName: 'Élise',
+            senderRole: 'moderator',
+            avatarInitials: 'É',
+            body: 'Message vocal',
+            audioUrl: '/api/communities/intercession/messages/v1/audio',
+            audioDurationMs: Number(options?.parameters?.durationMs ?? 4200),
+            createdAt: new Date().toISOString(),
+            timeLabel: '12:00',
+            isMe: true,
+          },
+        }),
+      };
     },
   };
 
@@ -52,7 +77,7 @@ function mockEnvironment(t) {
     return originalLoad.call(this, specifier, ...args);
   });
 
-  return { store };
+  return { store, uploads, fsMock };
 }
 
 test('koinonia-app contains zero demo communities and relies strictly on Neon API / synced cache', async t => {
@@ -173,8 +198,9 @@ test('community photoUrl resolves against API base URL and palette supports pres
 });
 
 test('mobile moderator actions, voice upload URL decoration, and optimistic message merging work cleanly', async t => {
-  mockEnvironment(t);
+  const { uploads, fsMock } = mockEnvironment(t);
   const {
+    CommunityApiError,
     mergeCommunityMessages,
     sendCommunityVoiceMessage,
     deleteCommunityMessage,
@@ -256,9 +282,31 @@ test('mobile moderator actions, voice upload URL decoration, and optimistic mess
     return Response.json({});
   });
 
-  const voice = await sendCommunityVoiceMessage('intercession', 'file:///tmp/vocal.m4a', 4200);
+  const voice = await sendCommunityVoiceMessage('intercession', '/data/user/0/host.exp.exponent/cache/Audio/vocal.m4a', 4200);
   assert.equal(voice.audioUrl, 'https://example.test/api/communities/intercession/messages/v1/audio');
   assert.equal(voice.audioDurationMs, 4200);
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0].url, 'https://example.test/api/communities/intercession/voice');
+  assert.equal(uploads[0].fileUri, 'file:///data/user/0/host.exp.exponent/cache/Audio/vocal.m4a');
+  assert.equal(uploads[0].options.fieldName, 'audio');
+  assert.equal(uploads[0].options.mimeType, 'audio/mp4');
+  assert.equal(uploads[0].options.uploadType, 1);
+  assert.equal(uploads[0].options.parameters.durationMs, '4200');
+  assert.equal(uploads[0].options.headers['X-Koinonia-Client'], 'mobile');
+
+  // Erreur HTTP serveur propagée proprement au lieu d'être masquée
+  const origUpload = fsMock.uploadAsync;
+  fsMock.uploadAsync = async () => ({
+    status: 413,
+    headers: {},
+    mimeType: 'application/json',
+    body: JSON.stringify({ error: 'Le message vocal dépasse la limite autorisée (10 Mo max).' }),
+  });
+  await assert.rejects(
+    () => sendCommunityVoiceMessage('intercession', 'file:///tmp/vocal.m4a', 4200),
+    err => err instanceof CommunityApiError && err.status === 413 && err.message.includes('10 Mo'),
+  );
+  fsMock.uploadAsync = origUpload;
 
   const pinned = await pinCommunityMessage('intercession', 'v1', true);
   assert.ok(pinned.pinnedAt);
@@ -271,7 +319,7 @@ test('mobile moderator actions, voice upload URL decoration, and optimistic mess
 
   assert.equal(await setCommunityReadOnly('intercession', true), true);
   await deleteCommunityMessage('intercession', 'v1');
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 5);
 
   const groupsSrc = fs.readFileSync(path.join(__dirname, '../components/GroupsScreen.tsx'), 'utf8');
   assert.ok(groupsSrc.includes('Espace Animateur'), 'GroupsScreen must expose Espace Animateur modal');

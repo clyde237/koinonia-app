@@ -473,13 +473,13 @@ export function GroupsScreen({
   };
 
   const sendVoiceRecording = async () => {
-    if (!selectedGroup || !recorderState.isRecording) return;
-    const durationMs = Math.max(500, recorderState.durationMillis || 1000);
+    if (!selectedGroup || (!recorderState.isRecording && !recorder.isRecording)) return;
+    const durationMs = Math.max(500, recorderState.durationMillis || Math.round((recorder.currentTime || 0) * 1000) || 1000);
     setSending(true);
     try {
-      await recorder.stop();
+      const stopResult = await recorder.stop() as unknown as { url?: string | null } | undefined;
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
-      const uri = recorder.uri;
+      const uri = stopResult?.url || recorder.uri;
       if (!uri) throw new Error('Audio introuvable.');
 
       const tempId = `temp-voice-${Date.now()}`;

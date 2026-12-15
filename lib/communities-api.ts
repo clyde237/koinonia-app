@@ -196,6 +196,9 @@ async function authedRequest<T>(path: string, options: RequestInit = {}, signal?
     return data as T;
   } catch (error) {
     if (error instanceof CommunityApiError || error instanceof AuthTokenError) throw error;
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new CommunityApiError('Délai d’attente dépassé pour le service des communautés.', 0);
+    }
     throw new CommunityApiError('Impossible de joindre le service des communautés.', 0);
   } finally {
     clearTimeout(timeout);
@@ -297,21 +300,116 @@ export async function sendCommunityMessage(communityId: string, body: string): P
   return decorateMessage(res.item);
 }
 
+function normalizeUploadUri(uri: string): string {
+  const trimmed = uri.trim();
+  if (!trimmed) return trimmed;
+  if (/^(file|content|blob|data|https?):/i.test(trimmed)) return trimmed;
+  return trimmed.startsWith('/') ? `file://${trimmed}` : `file:///${trimmed}`;
+}
+
+function voiceAudioMeta(uri: string): { ext: string; mime: string } {
+  const rawExt = uri.split('?')[0].split('.').pop()?.toLowerCase() || '';
+  const ext = ['m4a', 'mp4', 'aac', 'mp3', 'ogg', 'webm', '3gp', 'caf'].includes(rawExt) ? rawExt : 'm4a';
+  const mime = ext === 'aac'
+    ? 'audio/aac'
+    : ext === 'mp3'
+      ? 'audio/mpeg'
+      : ext === 'ogg'
+        ? 'audio/ogg'
+        : ext === 'webm'
+          ? 'audio/webm'
+          : 'audio/mp4';
+  return { ext, mime };
+}
+
+function parseJsonObject(raw: string | null | undefined): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function sendCommunityVoiceMessage(
   communityId: string,
   uri: string,
   durationMs: number,
   caption?: string,
 ): Promise<CommunityMessageItem> {
+  const normalizedUri = normalizeUploadUri(uri);
+  if (!normalizedUri) {
+    throw new CommunityApiError('Fichier audio introuvable.', 400);
+  }
+  const { ext, mime } = voiceAudioMeta(normalizedUri);
+  const parameters: Record<string, string> = {
+    durationMs: String(Math.max(0, Math.round(durationMs))),
+  };
+  if (caption?.trim()) parameters.caption = caption.trim();
+
+  const path = `/api/communities/${encodeURIComponent(communityId)}/voice`;
+  const fs = await import('expo-file-system/legacy').catch(() => null);
+  if (fs && typeof fs.uploadAsync === 'function') {
+    const apiUrl = getApiUrl();
+    if (!apiUrl) throw new CommunityApiError('L’adresse de l’API n’est pas configurée.', 0);
+    const token = await loadAccessToken();
+    const uploadType = fs.FileSystemUploadType?.MULTIPART ?? 1;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const uploadPromise = fs.uploadAsync(`${apiUrl}${path}`, normalizedUri, {
+        httpMethod: 'POST',
+        uploadType,
+        fieldName: 'audio',
+        mimeType: mime,
+        parameters,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-Koinonia-Client': 'mobile',
+        },
+      });
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(new CommunityApiError('Délai d’attente dépassé lors de l’envoi du message vocal.', 0));
+        }, 60000);
+      });
+      const res = await Promise.race([uploadPromise, timeoutPromise]);
+      const data = parseJsonObject(res.body);
+      if (res.status < 200 || res.status >= 300) {
+        throw new CommunityApiError(
+          typeof data?.error === 'string' ? data.error : 'Envoi du message vocal impossible.',
+          res.status,
+        );
+      }
+      if (!data?.item) {
+        throw new CommunityApiError('Réponse invalide lors de l’envoi du message vocal.', res.status);
+      }
+      return decorateMessage(data.item as CommunityMessageItem);
+    } catch (error) {
+      if (error instanceof CommunityApiError || error instanceof AuthTokenError) throw error;
+      const msg = error instanceof Error ? error.message.toLowerCase() : '';
+      if (msg.includes('does not exist') || msg.includes('enoent') || msg.includes('not found')) {
+        throw new CommunityApiError('Fichier audio introuvable sur l’appareil.', 0);
+      }
+      throw new CommunityApiError('Impossible de joindre le service des communautés.', 0);
+    } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
+    }
+  }
+
+  // Repli Web : Expo Fetch requiert un véritable Blob (et refuse les objets { uri }).
+  const audioResponse = await fetch(normalizedUri).catch(() => null);
+  if (!audioResponse?.ok) {
+    throw new CommunityApiError('Impossible de lire le fichier audio enregistré.', 0);
+  }
+  const blob = await audioResponse.blob();
   const form = new FormData();
-  const ext = uri.split('?')[0].split('.').pop()?.toLowerCase();
-  const mime = ext === 'aac' ? 'audio/aac' : ext === 'mp3' ? 'audio/mpeg' : ext === 'webm' ? 'audio/webm' : 'audio/mp4';
-  form.append('audio', { uri, name: `vocal.${ext || 'm4a'}`, type: mime } as unknown as Blob);
-  form.append('durationMs', String(Math.max(0, Math.round(durationMs))));
-  if (caption?.trim()) form.append('caption', caption.trim());
+  form.append('audio', blob, `vocal.${ext}`);
+  form.append('durationMs', parameters.durationMs);
+  if (parameters.caption) form.append('caption', parameters.caption);
 
   const res = await authedRequest<{ item: CommunityMessageItem }>(
-    `/api/communities/${encodeURIComponent(communityId)}/voice`,
+    path,
     { method: 'POST', body: form },
   );
   return decorateMessage(res.item);
