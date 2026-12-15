@@ -7,6 +7,8 @@ import { BookOpen, CirclePlay, Home, LayoutGrid, Settings } from 'lucide-react-n
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 
+const formatMoreBadge = (count: number) => (count > 99 ? '99+' : String(Math.floor(count)));
+
 export type NavTabId = 'home' | 'breakfasts' | 'more' | 'bible' | 'settings';
 
 export const NAV_TABS = [
@@ -26,6 +28,7 @@ export interface BottomNavProps {
   reduceTransparency?: boolean;
   isHidden?: boolean;
   onLayoutHeight?: (height: number) => void;
+  moreBadgeCount?: number;
 }
 
 export const BottomNav = memo(function BottomNav({
@@ -35,6 +38,7 @@ export const BottomNav = memo(function BottomNav({
   reduceTransparency,
   isHidden,
   onLayoutHeight,
+  moreBadgeCount = 0,
 }: BottomNavProps) {
   const { isDark, colors: c } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -70,17 +74,23 @@ export const BottomNav = memo(function BottomNav({
         <View accessibilityRole="tablist" accessibilityLabel="Navigation principale" style={s.row}>
           {NAV_TABS.map(tab => {
             const selected = currentTab === tab.id;
+            const badgeCount = tab.id === 'more' ? moreBadgeCount : 0;
             return (
               <Pressable
                 key={tab.id}
                 accessibilityRole="tab"
-                accessibilityLabel={tab.label}
+                accessibilityLabel={badgeCount > 0 ? `${tab.label}, ${badgeCount} message${badgeCount > 1 ? 's' : ''} non lu${badgeCount > 1 ? 's' : ''}` : tab.label}
                 accessibilityState={{ selected }}
                 onPress={() => onSelectTab(tab.id)}
                 style={({ pressed }) => [s.item, pressed && s.pressed]}
               >
                 <View pointerEvents="none" style={[s.indicator, selected && s.indicatorSelected]}>
                   <tab.icon size={24} color={selected ? c.action : c.muted} strokeWidth={selected ? 2 : controls.iconStroke} />
+                  {badgeCount > 0 && (
+                    <View style={s.tabBadge}>
+                      <Text style={s.tabBadgeText}>{formatMoreBadge(badgeCount)}</Text>
+                    </View>
+                  )}
                 </View>
                 <Text
                   numberOfLines={fontScale > 1.2 ? undefined : 1}
@@ -126,8 +136,29 @@ function createNavStyles(c: ThemeColors, isDark: boolean) {
       paddingVertical: 3,
       gap: 3,
     },
-    indicator: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+    indicator: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', position: 'relative' },
     indicatorSelected: { backgroundColor: c.mint },
+    tabBadge: {
+      position: 'absolute',
+      top: -2,
+      right: -6,
+      minWidth: 18,
+      height: 18,
+      borderRadius: 9,
+      paddingHorizontal: 4,
+      backgroundColor: c.action,
+      borderWidth: 1.5,
+      borderColor: isDark ? c.surface : '#FFFFFF',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    tabBadgeText: {
+      fontFamily: fonts.bold,
+      fontSize: 10,
+      lineHeight: 12,
+      color: isDark ? c.onHeroAction : '#FFFFFF',
+      includeFontPadding: false,
+    },
     label: { width: '100%', fontFamily: fonts.heading, fontSize: 11, color: c.muted, textAlign: 'center', includeFontPadding: false },
     labelSelected: { color: c.action, fontFamily: fonts.bold },
     pressed: { opacity: controls.pressedOpacity },

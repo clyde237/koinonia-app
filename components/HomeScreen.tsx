@@ -2,11 +2,20 @@
 // Cet écran utilise StyleSheet : conserver les callbacks natifs de Pressable.
 // NativeWind 4 les intercepte et perd leurs styles (flex, arrondis, dimensions).
 import {
+  setActiveCommunityChat,
   syncSeenBreakfastAlarm,
   testBreakfastAlarm,
+  testCommunityNotification,
+  triggerCommunityMessageNotification,
   useBreakfastPush,
   useBreakfastPushStatus,
+  wasRecentlyPushedForCommunity,
 } from '../lib/breakfast-push';
+import {
+  computeCommunityNotificationTargets,
+  computeTotalCommunityUnread,
+  formatUnreadCountBadge,
+} from '../lib/community-notifications-state';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, AppState, BackHandler, Image, Modal, Platform, Pressable,
@@ -165,6 +174,7 @@ type Props = {
   breakfastNotifications: boolean;
   onBreakfastNotificationsChange: (enabled: boolean) => void;
   communityNotifications: boolean;
+  onCommunityNotificationsChange?: (enabled: boolean) => void;
   photoHeaders: Record<string, string>;
   emailVerified: boolean;
   busy: boolean;
@@ -236,7 +246,6 @@ export function HomeScreen(props: Props) {
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
   const [isNotifMenuOpen, setIsNotifMenuOpen] = useState(false);
-  const unreadNotifCount = notifications.filter(n => !n.read).length;
   const [reduceTransparency, setReduceTransparency] = useState(false);
   const [navHeight, setNavHeight] = useState(80);
   const keyboardVisible = useKeyboardVisible();
@@ -257,7 +266,36 @@ export function HomeScreen(props: Props) {
   const mountedRef = useRef(true);
   const breakfastNotificationsRef = useRef(props.breakfastNotifications);
   breakfastNotificationsRef.current = props.breakfastNotifications;
+  const communityNotificationsRef = useRef(props.communityNotifications);
+  communityNotificationsRef.current = props.communityNotifications;
+  const activeOpenGroupIdRef = useRef<string | null>(null);
+  const prevUnreadByGroupRef = useRef<Map<string, number> | null>(null);
   const pushStatus = useBreakfastPushStatus();
+  const totalCommunityUnread = useMemo(() => computeTotalCommunityUnread(communities), [communities]);
+  const liveNotifications = useMemo<AppNotification[]>(() => {
+    const communityUnreadItems: AppNotification[] = communities
+      .filter(g => g.myStatus === 'member' && g.unreadCount > 0)
+      .map(g => ({
+        id: `community-unread-${g.id}`,
+        category: 'community',
+        title: g.name,
+        message: g.unreadCount === 1
+          ? '1 nouveau message non lu dans le groupe.'
+          : `${g.unreadCount} messages non lus dans le groupe.`,
+        time: 'Non lu',
+        read: false,
+        targetScreen: 'groups',
+        targetId: g.id,
+      }));
+    const base = communityUnreadItems.length > 0
+      ? notifications.filter(n => n.category !== 'community')
+      : notifications;
+    return [...communityUnreadItems, ...base];
+  }, [communities, notifications]);
+  const unreadNotifCount = useMemo(
+    () => liveNotifications.filter(n => !n.read).length,
+    [liveNotifications],
+  );
   const playback = useBreakfastPlayer();
   const dailyVerseDisplay = useMemo(
     () => resolveHomeDailyVerseDisplay(fullDailyBreakfast, dailyVerse),
@@ -282,6 +320,14 @@ export function HomeScreen(props: Props) {
     ? breakfasts.filter(item => item.id !== homeHeroBreakfast.id).slice(0, 3)
     : breakfasts.slice(0, 3);
 
+  const handleActiveGroupChange = useCallback((groupId: string | null) => {
+    activeOpenGroupIdRef.current = groupId;
+    setActiveCommunityChat(groupId);
+    if (groupId && prevUnreadByGroupRef.current) {
+      prevUnreadByGroupRef.current.set(groupId, 0);
+    }
+  }, []);
+
   const syncCommunities = useCallback((isPull = false) => {
     communitiesRequest.current?.abort();
     const controller = new AbortController();
@@ -289,8 +335,27 @@ export function HomeScreen(props: Props) {
     const timeout = setTimeout(() => controller.abort(), 12000);
     if (isPull) setRefreshing(true);
     void loadCommunities(controller.signal)
-      .then(items => {
-        if (communitiesRequest.current === controller) setCommunities(items);
+      .then(rawItems => {
+        if (communitiesRequest.current !== controller) return;
+        const openId = activeOpenGroupIdRef.current;
+        const items = openId
+          ? rawItems.map(g => (g.id === openId ? { ...g, unreadCount: 0 } : g))
+          : rawItems;
+        setCommunities(items);
+
+        const { targets, nextUnreadByGroup } = computeCommunityNotificationTargets({
+          prevUnreadByGroup: prevUnreadByGroupRef.current,
+          communities: items,
+          openGroupId: openId,
+          globalEnabled: communityNotificationsRef.current,
+        });
+        prevUnreadByGroupRef.current = nextUnreadByGroup;
+
+        for (const target of targets) {
+          if (!wasRecentlyPushedForCommunity(target.communityId)) {
+            void triggerCommunityMessageNotification(target);
+          }
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -361,7 +426,25 @@ export function HomeScreen(props: Props) {
       });
   }, [syncCommunities, syncEvents]);
 
-  useBreakfastPush(props.breakfastNotifications, syncBreakfasts);
+  const handleCommunityPushReceived = useCallback(() => {
+    syncCommunities(false);
+  }, [syncCommunities]);
+
+  const handleOpenCommunityFromNotification = useCallback((communityId: string) => {
+    setSheet(null);
+    setIsNotifMenuOpen(false);
+    setSelectedGroupId(communityId);
+    setCurrentScreen('groups');
+    syncCommunities(false);
+  }, [syncCommunities]);
+
+  const communityPushOptions = useMemo(() => ({
+    enabled: props.communityNotifications,
+    onMessageReceived: handleCommunityPushReceived,
+    onOpenCommunity: handleOpenCommunityFromNotification,
+  }), [props.communityNotifications, handleCommunityPushReceived, handleOpenCommunityFromNotification]);
+
+  useBreakfastPush(props.breakfastNotifications, syncBreakfasts, communityPushOptions);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -369,6 +452,11 @@ export function HomeScreen(props: Props) {
     syncBreakfasts();
     syncCommunities();
     syncEvents();
+    const communityTimer = setInterval(() => {
+      if (mountedRef.current && appActive.current) {
+        syncCommunities(false);
+      }
+    }, 12_000);
     const sub = AppState.addEventListener('change', state => {
       appActive.current = state === 'active';
       if (state === 'active') {
@@ -382,6 +470,7 @@ export function HomeScreen(props: Props) {
     });
     return () => {
       mountedRef.current = false;
+      clearInterval(communityTimer);
       breakfastRequest.current?.abort();
       breakfastRequest.current = null;
       communitiesRequest.current?.abort();
@@ -451,7 +540,7 @@ export function HomeScreen(props: Props) {
         setSelectedBreakfastId(undefined);
         setBreakfastInitialTab('watch');
       } else if (item.targetScreen === 'groups') {
-        setSelectedGroupId(undefined);
+        setSelectedGroupId(item.targetId || undefined);
       }
       setCurrentScreen(item.targetScreen);
     }
@@ -534,11 +623,12 @@ export function HomeScreen(props: Props) {
   const communityRow = (group: CommunityItem, index: number) => {
     const isPending = group.myStatus === 'pending';
     const isMember = group.myStatus === 'member';
+    const unread = isMember ? group.unreadCount : 0;
     return (
       <Pressable
         key={group.id}
         accessibilityRole="button"
-        accessibilityLabel={`${group.name}${isPending ? ', demande en attente' : isMember ? ', membre' : ''}${group.readOnly ? ', lecture seule' : ''}`}
+        accessibilityLabel={`${group.name}${isPending ? ', demande en attente' : isMember ? ', membre' : ''}${unread > 0 ? `, ${unread} message${unread > 1 ? 's' : ''} non lu${unread > 1 ? 's' : ''}` : ''}${group.readOnly ? ', lecture seule' : ''}`}
         onPress={() => {
           setSelectedGroupId(group.id);
           setCurrentScreen('groups');
@@ -556,6 +646,11 @@ export function HomeScreen(props: Props) {
             <Text style={s.badgeText}>{group.category} · {group.membersCount} membre(s)</Text>
           )}
         </View>
+        {unread > 0 && (
+          <View style={s.unreadBadge}>
+            <Text style={s.unreadBadgeText}>{formatUnreadCountBadge(unread)}</Text>
+          </View>
+        )}
         {group.readOnly ? <View style={s.neutralBadge}><Text style={s.badgeText}>Lecture seule</Text></View> : <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />}
       </Pressable>
     );
@@ -856,6 +951,7 @@ export function HomeScreen(props: Props) {
             initialGroupId={selectedGroupId}
             navHeight={navHeight}
             onDetailOpenChange={setIsDetailOpen}
+            onActiveGroupChange={handleActiveGroupChange}
           />
         ) : currentScreen === 'library' ? (
           <LibraryScreen
@@ -893,7 +989,9 @@ export function HomeScreen(props: Props) {
             onBreakfastNotificationsChange={props.onBreakfastNotificationsChange}
             pushStatus={pushStatus}
             onTestBreakfastAlarm={testBreakfastAlarm}
+            onTestCommunityNotification={testCommunityNotification}
             communityNotifications={props.communityNotifications}
+            onCommunityNotificationsChange={props.onCommunityNotificationsChange}
             busy={props.busy}
             accountError={props.accountError}
             navHeight={navHeight}
@@ -939,6 +1037,7 @@ export function HomeScreen(props: Props) {
         blurTarget={blurTarget}
         reduceTransparency={reduceTransparency}
         isHidden={sheet !== null || isDetailOpen || keyboardVisible}
+        moreBadgeCount={totalCommunityUnread}
         onLayoutHeight={h => {
           if (h > 0) setNavHeight(h);
         }}
@@ -995,6 +1094,11 @@ export function HomeScreen(props: Props) {
                       <Text style={s.moreMenuTitle}>Groupes</Text>
                       <Text style={s.detailMeta}>Communautés, prière et échanges</Text>
                     </View>
+                    {totalCommunityUnread > 0 && (
+                      <View style={s.unreadBadge}>
+                        <Text style={s.unreadBadgeText}>{formatUnreadCountBadge(totalCommunityUnread)}</Text>
+                      </View>
+                    )}
                     <ChevronRight size={20} color={c.muted} strokeWidth={1.6} />
                   </Pressable>
 
@@ -1108,7 +1212,7 @@ export function HomeScreen(props: Props) {
 
       <NotificationsMenu
         visible={isNotifMenuOpen}
-        notifications={notifications}
+        notifications={liveNotifications}
         onClose={() => setIsNotifMenuOpen(false)}
         onSelectNotification={handleSelectNotification}
         onMarkAllAsRead={handleMarkAllNotificationsAsRead}
@@ -1172,6 +1276,21 @@ function createStyles(c: ThemeColors, isDark: boolean) {
   pending: { fontFamily: fonts.medium, color: isDark ? '#F7CA73' : '#855C08', fontSize: 10, lineHeight: 16, marginTop: 3 },
   neutralBadge: { backgroundColor: isDark ? c.surfaceRaised : '#F0EFEB', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 6, maxWidth: 90 },
   badgeText: { fontFamily: fonts.medium, fontSize: 10, lineHeight: 15, color: c.muted },
+  unreadBadge: {
+    minWidth: 24,
+    height: 24,
+    borderRadius: 12,
+    paddingHorizontal: 7,
+    backgroundColor: c.action,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  unreadBadgeText: {
+    fontFamily: fonts.bold,
+    fontSize: 11,
+    lineHeight: 14,
+    color: isDark ? c.onHeroAction : '#FFFFFF',
+  },
   eventCard: { marginTop: 16, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.surface, padding: 12, borderRadius: 24, borderWidth: 1, borderColor: isDark ? c.moonlightBorder : '#F0ECE5' },
   eventImage: { width: 76, height: 76, borderRadius: 12, backgroundColor: c.amberSurface, borderWidth: StyleSheet.hairlineWidth, borderColor: controls.photoOutline },
   eventBadge: { alignSelf: 'flex-start', backgroundColor: c.amberSurface, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 2, marginBottom: 4 },

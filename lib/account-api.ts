@@ -43,6 +43,10 @@ export const setBreakfastNotificationPreference = (enabled: boolean) => request<
   '/api/me/breakfast-notifications/preference',
   { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }) },
 );
+export const setCommunityNotificationPreference = (enabled: boolean) => request<{ enabled: boolean }>(
+  '/api/me/community-notifications/preference',
+  { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }) },
+);
 export const syncBreakfastPushDevice = (token: string, method: 'PUT' | 'DELETE') => request(
   '/api/me/breakfast-notifications/device',
   { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) },

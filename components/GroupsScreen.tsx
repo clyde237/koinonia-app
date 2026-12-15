@@ -52,6 +52,7 @@ import { KeyboardAvoidingContainer } from './KeyboardAvoidingContainer';
 import { SearchBar } from './SearchBar';
 import { FiligraneWatermark } from './FiligraneWatermark';
 import { VoiceMessagePlayer, formatVoiceDuration } from './VoiceMessagePlayer';
+import { formatUnreadCountBadge } from '../lib/community-notifications-state';
 import { useKeyboardVisible } from '../lib/keyboard';
 import {
   CommunityApiError,
@@ -134,6 +135,7 @@ type Props = {
   initialGroupId?: string;
   navHeight?: number;
   onDetailOpenChange?: (open: boolean) => void;
+  onActiveGroupChange?: (groupId: string | null) => void;
 };
 
 export function GroupsScreen({
@@ -149,6 +151,7 @@ export function GroupsScreen({
   initialGroupId,
   navHeight = 80,
   onDetailOpenChange,
+  onActiveGroupChange,
 }: Props) {
   const { isDark, colors: c } = useTheme();
   const s = useMemo(() => createGroupsStyles(c, isDark), [c, isDark]);
@@ -214,11 +217,11 @@ export function GroupsScreen({
         .then(rows => {
           if (!active) return;
           setMessages(prev => mergeCommunityMessages(prev, rows));
-          if (initial && selectedGroup.unreadCount > 0) {
-            updateCommunities(prev =>
-              prev.map(g => (g.id === selectedGroup.id ? { ...g, unreadCount: 0 } : g)),
-            );
-          }
+          updateCommunities(prev => {
+            const target = prev.find(g => g.id === selectedGroup.id);
+            if (!target || target.unreadCount === 0) return prev;
+            return prev.map(g => (g.id === selectedGroup.id ? { ...g, unreadCount: 0 } : g));
+          });
           if (initial || isNearBottomRef.current) {
             requestAnimationFrame(() => {
               chatScrollRef.current?.scrollToEnd({ animated: !initial });
@@ -270,8 +273,15 @@ export function GroupsScreen({
   }, [selectedGroup?.id, selectedGroup?.myRole, selectedGroup?.myStatus, showModModal]);
 
   useEffect(() => {
+    if (initialGroupId !== undefined) {
+      setSelectedGroupId(initialGroupId);
+    }
+  }, [initialGroupId]);
+
+  useEffect(() => {
     onDetailOpenChange?.(selectedGroup !== null);
-  }, [selectedGroup, onDetailOpenChange]);
+    onActiveGroupChange?.(selectedGroup?.id ?? null);
+  }, [selectedGroup, onDetailOpenChange, onActiveGroupChange]);
 
   useEffect(() => {
     const handler = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -1240,7 +1250,7 @@ export function GroupsScreen({
                       <Pressable
                         key={group.id}
                         accessibilityRole="button"
-                        accessibilityLabel={`Ouvrir le groupe ${group.name}`}
+                        accessibilityLabel={`Ouvrir le groupe ${group.name}${group.unreadCount > 0 ? `, ${group.unreadCount} message${group.unreadCount > 1 ? 's' : ''} non lu${group.unreadCount > 1 ? 's' : ''}` : ''}`}
                         onPress={() => setSelectedGroupId(group.id)}
                         style={({ pressed }) => [s.groupCard, pressed && s.pressed]}
                       >
@@ -1253,7 +1263,7 @@ export function GroupsScreen({
                             </Text>
                             {group.unreadCount > 0 && (
                               <View style={s.unreadBadge}>
-                                <Text style={s.unreadText}>{group.unreadCount}</Text>
+                                <Text style={s.unreadText}>{formatUnreadCountBadge(group.unreadCount)}</Text>
                               </View>
                             )}
                           </View>

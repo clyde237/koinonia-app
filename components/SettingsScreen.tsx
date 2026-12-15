@@ -66,7 +66,9 @@ export type SettingsScreenProps = {
   onBreakfastNotificationsChange: (enabled: boolean) => void;
   pushStatus?: PushRegistrationState;
   onTestBreakfastAlarm?: () => Promise<{ ok: boolean; message: string }>;
+  onTestCommunityNotification?: () => Promise<{ ok: boolean; message: string }>;
   communityNotifications: boolean;
+  onCommunityNotificationsChange?: (enabled: boolean) => void;
   busy: boolean;
   accountError: string;
   navHeight?: number;
@@ -97,7 +99,9 @@ export function SettingsScreen({
   onBreakfastNotificationsChange,
   pushStatus,
   onTestBreakfastAlarm,
-  communityNotifications: initialCommunityNotifs,
+  onTestCommunityNotification,
+  communityNotifications,
+  onCommunityNotificationsChange,
   busy,
   accountError,
   navHeight = 80,
@@ -119,11 +123,14 @@ export function SettingsScreen({
   const gutter = compact ? 16 : 20;
 
   // Notification toggles
-  const [communityNotifs, setCommunityNotifs] = useState(initialCommunityNotifs);
+  const [localCommunityNotifs, setLocalCommunityNotifs] = useState(communityNotifications);
+  const effectiveCommunityNotifs = onCommunityNotificationsChange ? communityNotifications : localCommunityNotifs;
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [offlineSync, setOfflineSync] = useState(true);
   const [testingAlarm, setTestingAlarm] = useState(false);
   const [alarmFeedback, setAlarmFeedback] = useState<string | null>(null);
+  const [testingCommunityNotif, setTestingCommunityNotif] = useState(false);
+  const [communityFeedback, setCommunityFeedback] = useState<string | null>(null);
 
   const handleTestAlarm = async () => {
     if (!onTestBreakfastAlarm || testingAlarm) return;
@@ -136,6 +143,20 @@ export function SettingsScreen({
       }
     } finally {
       setTestingAlarm(false);
+    }
+  };
+
+  const handleTestCommunityNotif = async () => {
+    if (!onTestCommunityNotification || testingCommunityNotif) return;
+    setTestingCommunityNotif(true);
+    try {
+      const result = await onTestCommunityNotification();
+      setCommunityFeedback(result.message);
+      if (!result.ok) {
+        Alert.alert('Test de notification groupe', result.message);
+      }
+    } finally {
+      setTestingCommunityNotif(false);
     }
   };
 
@@ -451,12 +472,49 @@ export function SettingsScreen({
               </View>
               <Switch
                 accessibilityLabel="Notifications des communautés"
-                value={communityNotifs}
-                onValueChange={setCommunityNotifs}
+                value={effectiveCommunityNotifs}
+                disabled={busy}
+                onValueChange={next => {
+                  if (onCommunityNotificationsChange) {
+                    onCommunityNotificationsChange(next);
+                  } else {
+                    setLocalCommunityNotifs(next);
+                  }
+                }}
                 trackColor={{ false: '#DFE5E4', true: c.mint }}
-                thumbColor={communityNotifs ? c.action : '#FFFFFF'}
+                thumbColor={effectiveCommunityNotifs ? c.action : '#FFFFFF'}
               />
             </View>
+
+            {onTestCommunityNotification && (
+              <>
+                <View style={s.cardDivider} />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Tester la notification des groupes"
+                  disabled={testingCommunityNotif}
+                  onPress={handleTestCommunityNotif}
+                  style={({ pressed }) => [
+                    s.actionRow,
+                    pressed && s.pressed,
+                    testingCommunityNotif && { opacity: 0.6 },
+                  ]}
+                >
+                  <View style={s.rowIconBox}>
+                    <Bell size={18} color={c.action} strokeWidth={1.5} />
+                  </View>
+                  <View style={s.rowContent}>
+                    <Text style={s.actionRowTitle}>
+                      {testingCommunityNotif ? 'Envoi du test…' : 'Tester la notification groupe'}
+                    </Text>
+                    <Text style={s.actionRowSubtitle}>
+                      {communityFeedback ?? 'Joue le son système natif des notifications Android'}
+                    </Text>
+                  </View>
+                  <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />
+                </Pressable>
+              </>
+            )}
 
             <View style={s.cardDivider} />
 
