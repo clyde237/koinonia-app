@@ -7,6 +7,7 @@ import type { PlaybackSequence } from '../lib/breakfast-collections';
 import { resolvePlayableSequenceBreakfasts } from '../lib/breakfast-collections';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 
 type Props = {
   sequence: PlaybackSequence;
@@ -26,6 +27,7 @@ export function BreakfastSequenceBar({
   onOpenMode,
 }: Props) {
   const { isDark, colors: c } = useTheme();
+  const { t, locale } = useLanguage();
   const s = useMemo(() => createStyles(c, isDark), [c, isDark]);
   const playable = useMemo(
     () => resolvePlayableSequenceBreakfasts(sequence.itemIds, breakfasts),
@@ -39,7 +41,7 @@ export function BreakfastSequenceBar({
   const nextItem = hasNext ? playable[safeIndex + 1] : undefined;
   const modeLabel = sequence.kind === 'playlist'
     ? `Playlist · ${sequence.playlistName}`
-    : 'File d’attente';
+    : t('breakfasts.queueTitle');
 
   return (
     <View style={s.bar}>
@@ -67,7 +69,9 @@ export function BreakfastSequenceBar({
           </Text>
         </View>
         <Text numberOfLines={1} style={s.nextText}>
-          {nextItem ? `À suivre : ${nextItem.title}` : 'Dernier Breakfast de la série'}
+          {nextItem
+            ? (locale === 'en' ? `Up next: ${nextItem.title}` : `À suivre : ${nextItem.title}`)
+            : (locale === 'en' ? 'Last Breakfast in sequence' : 'Dernier Breakfast de la série')}
         </Text>
       </Pressable>
 

@@ -66,6 +66,7 @@ import {
 } from '../lib/breakfast-collections';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 
 type Props = {
   dailyBreakfast?: BreakfastItem;
@@ -199,6 +200,7 @@ export function BreakfastsScreen({
   onDetailOpenChange,
 }: Props) {
   const { isDark, colors: c, toggleTheme } = useTheme();
+  const { t, locale } = useLanguage();
   const s = useMemo(() => createBreakfastStyles(c, isDark), [c, isDark]);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -635,10 +637,10 @@ export function BreakfastsScreen({
         >
           {/* En-tête unifié de la page */}
           <AppHeader
-            title="Breakfasts"
-            subtitle="Méditations quotidiennes"
+            title={t('breakfasts.title')}
+            subtitle={t('breakfasts.subtitle')}
             onBack={onBack}
-            backAccessibilityLabel="Retour à l’accueil"
+            backAccessibilityLabel={t('common.back')}
             onOpenNotifications={onOpenNotifications}
             unreadNotifCount={unreadNotifCount}
           />
@@ -649,7 +651,7 @@ export function BreakfastsScreen({
               value={searchQuery}
               onChangeText={setSearchQuery}
               onClear={() => setSearchQuery('')}
-              placeholder="Rechercher un Breakfast, un passage, un mot-clé…"
+              placeholder={t('breakfasts.searchPlaceholder')}
             />
           </View>
 
@@ -680,7 +682,7 @@ export function BreakfastsScreen({
                   feedMode === 'watch' && s.modeTabLabelActive,
                 ]}
               >
-                Regarder
+                {t('breakfasts.playVideo')}
               </Text>
             </Pressable>
 
@@ -709,7 +711,7 @@ export function BreakfastsScreen({
                   feedMode === 'read' && s.modeTabLabelActive,
                 ]}
               >
-                Lire
+                {t('breakfasts.readText')}
               </Text>
             </Pressable>
           </View>
@@ -733,7 +735,7 @@ export function BreakfastsScreen({
                 strokeWidth={2}
               />
               <Text style={[s.sequenceTabLabel, feedMode === 'queue' && s.sequenceTabLabelActive]}>
-                File d’attente
+                {t('breakfasts.queueTitle')}
               </Text>
               {queuedPlayableCount > 0 && (
                 <View style={[s.sequenceCountPill, feedMode === 'queue' && s.sequenceCountPillActive]}>
@@ -761,7 +763,7 @@ export function BreakfastsScreen({
                 strokeWidth={2}
               />
               <Text style={[s.sequenceTabLabel, feedMode === 'playlists' && s.sequenceTabLabelActive]}>
-                Playlists
+                {locale === 'en' ? 'Playlists' : 'Playlists'}
               </Text>
               {collections.playlists.length > 0 && (
                 <View style={[s.sequenceCountPill, feedMode === 'playlists' && s.sequenceCountPillActive]}>

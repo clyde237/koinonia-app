@@ -76,6 +76,7 @@ import {
 } from '../lib/communities-api';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 
 function CommunityVisual({
   group,
@@ -154,6 +155,7 @@ export function GroupsScreen({
   onActiveGroupChange,
 }: Props) {
   const { isDark, colors: c } = useTheme();
+  const { t, locale } = useLanguage();
   const s = useMemo(() => createGroupsStyles(c, isDark), [c, isDark]);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -632,9 +634,9 @@ export function GroupsScreen({
                   {selectedGroup.name}
                 </Text>
                 <Text numberOfLines={1} style={s.chatHeaderSubtitle}>
-                  {selectedGroup.membersCount} membre(s)
-                  {isModerator ? ' · Animateur' : ''}
-                  {selectedGroup.readOnly ? ' · Lecture seule' : ''}
+                  {t('groups.membersCount', { count: selectedGroup.membersCount })}
+                  {isModerator ? ` · ${t('groups.moderator')}` : ''}
+                  {selectedGroup.readOnly ? ` · ${locale === 'en' ? 'Read-only' : 'Lecture seule'}` : ''}
                 </Text>
               </View>
             </Pressable>
@@ -881,9 +883,9 @@ export function GroupsScreen({
               <View style={[s.readOnlyBanner, { paddingBottom: Math.max(insets.bottom, 16) }]}>
                 <Lock size={18} color="#6B4823" />
                 <View style={s.readOnlyTexts}>
-                  <Text style={s.readOnlyTitle}>Mode lecture seule</Text>
+                  <Text style={s.readOnlyTitle}>{locale === 'en' ? 'Read-only mode' : 'Mode lecture seule'}</Text>
                   <Text style={s.readOnlySubtitle}>
-                    Seuls les responsables et animateurs peuvent publier dans cette communauté.
+                    {t('groups.readOnlyNotice')}
                   </Text>
                 </View>
               </View>
@@ -933,7 +935,7 @@ export function GroupsScreen({
                     <TextInput
                       value={inputText}
                       onChangeText={setInputText}
-                      placeholder="Écrire un message ou un sujet de prière…"
+                      placeholder={t('groups.messagePlaceholder')}
                       placeholderTextColor={c.muted}
                       style={s.chatTextInput}
                       multiline
@@ -1126,10 +1128,10 @@ export function GroupsScreen({
           ]}
         >
           <AppHeader
-            title="Communautés"
-            subtitle="Prière fraternelle et partage"
+            title={t('groups.title')}
+            subtitle={t('groups.subtitle')}
             onBack={onBack}
-            backAccessibilityLabel="Retour à l’accueil"
+            backAccessibilityLabel={t('common.back')}
             onOpenNotifications={onOpenNotifications}
             unreadNotifCount={unreadNotifCount}
           />
@@ -1139,7 +1141,7 @@ export function GroupsScreen({
               value={searchQuery}
               onChangeText={setSearchQuery}
               onClear={() => setSearchQuery('')}
-              placeholder="Rechercher une communauté, un thème…"
+              placeholder={t('groups.searchPlaceholder')}
             />
           </View>
 
@@ -1166,7 +1168,7 @@ export function GroupsScreen({
                   activeTab === 'my-groups' && s.modeTabLabelActive,
                 ]}
               >
-                Mes groupes ({myActiveGroups.length + myPendingGroups.length})
+                {t('groups.myGroups')} ({myActiveGroups.length + myPendingGroups.length})
               </Text>
             </Pressable>
 
@@ -1192,7 +1194,7 @@ export function GroupsScreen({
                   activeTab === 'discover' && s.modeTabLabelActive,
                 ]}
               >
-                Découvrir
+                {t('groups.discover')}
               </Text>
             </Pressable>
           </View>

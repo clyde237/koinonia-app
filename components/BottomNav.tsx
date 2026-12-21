@@ -6,17 +6,18 @@ import { BlurView } from 'expo-blur';
 import { BookOpen, CirclePlay, Home, LayoutGrid, Settings } from 'lucide-react-native';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 
 const formatMoreBadge = (count: number) => (count > 99 ? '99+' : String(Math.floor(count)));
 
 export type NavTabId = 'home' | 'breakfasts' | 'more' | 'bible' | 'settings';
 
 export const NAV_TABS = [
-  { id: 'home', label: 'Accueil', icon: Home },
-  { id: 'breakfasts', label: 'Breakfasts', icon: CirclePlay },
-  { id: 'more', label: 'Plus', icon: LayoutGrid },
-  { id: 'bible', label: 'Bible', icon: BookOpen },
-  { id: 'settings', label: 'Réglages', icon: Settings },
+  { id: 'home', label: 'Accueil', labelKey: 'nav.home', icon: Home },
+  { id: 'breakfasts', label: 'Breakfasts', labelKey: 'nav.breakfasts', icon: CirclePlay },
+  { id: 'more', label: 'Plus', labelKey: 'nav.more', icon: LayoutGrid },
+  { id: 'bible', label: 'Bible', labelKey: 'nav.bible', icon: BookOpen },
+  { id: 'settings', label: 'Réglages', labelKey: 'nav.settings', icon: Settings },
 ] as const;
 
 export const bottomNavOffset = (bottomInset: number) => Math.max(12, bottomInset + 8);
@@ -41,6 +42,7 @@ export const BottomNav = memo(function BottomNav({
   moreBadgeCount = 0,
 }: BottomNavProps) {
   const { isDark, colors: c } = useTheme();
+  const { t } = useLanguage();
   const { width, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const gutter = width < 370 ? 12 : 20;
@@ -71,15 +73,16 @@ export const BottomNav = memo(function BottomNav({
           />
         )}
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, canBlur && s.tint]} />
-        <View accessibilityRole="tablist" accessibilityLabel="Navigation principale" style={s.row}>
+        <View accessibilityRole="tablist" accessibilityLabel={t('nav.mainLabel')} style={s.row}>
           {NAV_TABS.map(tab => {
             const selected = currentTab === tab.id;
             const badgeCount = tab.id === 'more' ? moreBadgeCount : 0;
+            const tabLabel = t(tab.labelKey);
             return (
               <Pressable
                 key={tab.id}
                 accessibilityRole="tab"
-                accessibilityLabel={badgeCount > 0 ? `${tab.label}, ${badgeCount} message${badgeCount > 1 ? 's' : ''} non lu${badgeCount > 1 ? 's' : ''}` : tab.label}
+                accessibilityLabel={badgeCount > 0 ? `${tabLabel}, ${t('nav.unread', { count: badgeCount })}` : tabLabel}
                 accessibilityState={{ selected }}
                 onPress={() => onSelectTab(tab.id)}
                 style={({ pressed }) => [s.item, pressed && s.pressed]}
@@ -98,7 +101,7 @@ export const BottomNav = memo(function BottomNav({
                   minimumFontScale={0.75}
                   style={[s.label, selected && s.labelSelected]}
                 >
-                  {tab.label}
+                  {tabLabel}
                 </Text>
               </Pressable>
             );

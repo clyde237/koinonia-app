@@ -11,6 +11,7 @@ import {
 import { Search, X } from 'lucide-react-native';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 
 export type SearchBarProps = {
   value: string;
@@ -27,11 +28,13 @@ export function SearchBar({
   onChangeText,
   onClear,
   onSubmit,
-  placeholder = 'Rechercher un Breakfast, un passage, un thème…',
+  placeholder,
   autoFocus = false,
   style,
 }: SearchBarProps) {
   const { isDark, colors: c } = useTheme();
+  const { t } = useLanguage();
+  const resolvedPlaceholder = placeholder ?? t('breakfasts.searchPlaceholder');
   const s = useMemo(() => createSearchBarStyles(c, isDark), [c, isDark]);
   const [focused, setFocused] = useState(false);
 
@@ -63,7 +66,7 @@ export function SearchBar({
         onSubmitEditing={onSubmit}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
-        placeholder={placeholder}
+        placeholder={resolvedPlaceholder}
         placeholderTextColor={c.muted}
         selectionColor={c.action}
         autoFocus={autoFocus}

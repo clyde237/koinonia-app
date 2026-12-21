@@ -6,6 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { BookMarked, Sparkles } from 'lucide-react-native';
 import { fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 import { AppHeader } from './AppHeader';
 import { FiligraneWatermark } from './FiligraneWatermark';
 
@@ -23,6 +24,7 @@ export function LibraryScreen({
   navHeight = 80,
 }: Props) {
   const { isDark, colors: c } = useTheme();
+  const { t } = useLanguage();
   const s = useMemo(() => createStyles(c, isDark), [c, isDark]);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -34,10 +36,10 @@ export function LibraryScreen({
       <FiligraneWatermark opacity={0.15} />
 
       <AppHeader
-        title="Librairie"
-        subtitle="Ouvrages et ressources chrétiennes"
+        title={t('library.title')}
+        subtitle={t('library.subtitle')}
         onBack={onBack}
-        backAccessibilityLabel="Retour à l’accueil"
+        backAccessibilityLabel={t('home.moreMenuTitle')}
         onOpenNotifications={onOpenNotifications}
         unreadNotifCount={unreadNotifCount}
         style={{ paddingHorizontal: gutter }}
@@ -63,13 +65,13 @@ export function LibraryScreen({
               </View>
               <View style={s.upcomingTag}>
                 <Sparkles size={13} color={c.amber} strokeWidth={1.6} />
-                <Text style={s.upcomingTagText}>Prochainement</Text>
+                <Text style={s.upcomingTagText}>{t('library.comingSoonTitle')}</Text>
               </View>
             </View>
 
-            <Text style={s.heroTitle}>Librairie Koinonia</Text>
+            <Text style={s.heroTitle}>{t('library.title')}</Text>
             <Text style={s.heroSubtitle}>
-              Livres chrétiens, études bibliques, brochures et ressources d’édification pour nourrir votre foi au quotidien.
+              {t('library.comingSoonBody')}
             </Text>
           </LinearGradient>
         </View>

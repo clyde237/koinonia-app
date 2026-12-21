@@ -128,6 +128,18 @@ function loadComponent(code, { width, fontScale = 1, platform = 'android', versi
     './BetaBadge': { BetaBadge: 'BetaBadge' },
     '../lib/theme': theme,
     '../lib/ThemeContext': { useTheme: () => ({ isDark: true, colors: theme.darkTheme, toggleTheme() {} }) },
+    '../lib/LanguageContext': {
+      useLanguage: () => {
+        const fr = require('../lib/locales/fr.json');
+        const resolve = (key, params = {}) => {
+          const val = key.split('.').reduce((acc, part) => acc?.[part], fr)
+            ?? (params.count !== undefined ? key.split('.').reduce((acc, part, idx, arr) => idx === arr.length - 1 ? acc?.[`${part}_${params.count === 1 ? 'one' : 'other'}`] : acc?.[part], fr) : undefined);
+          if (typeof val !== 'string') return key;
+          return val.replace(/\{\{(\w+)\}\}/g, (_, k) => String(params[k] ?? ''));
+        };
+        return { locale: 'fr', dateLocale: 'fr-FR', setLocale() {}, toggleLocale() {}, t: resolve };
+      },
+    },
   };
   return evaluate(code, id => id.endsWith('.png') ? id : overrides[id] ?? mocks[id] ?? require(id));
 }

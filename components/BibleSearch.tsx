@@ -16,6 +16,7 @@ import {
 } from '../data/bible';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 import { SearchBar } from './SearchBar';
 import { KeyboardAvoidingContainer } from './KeyboardAvoidingContainer';
 
@@ -37,6 +38,7 @@ function referenceFor({ bookId, chapter, verse }: BiblePassage) {
 
 export function BibleSearch({ book, chapter, verses, inset, onOpen }: Props) {
   const { isDark, colors: c } = useTheme();
+  const { t, locale } = useLanguage();
   const s = useMemo(() => createBibleSearchStyles(c, isDark), [c, isDark]);
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<'bible' | 'chapter'>('bible');
@@ -93,8 +95,8 @@ export function BibleSearch({ book, chapter, verses, inset, onOpen }: Props) {
   }, [input, scope, book, chapter, verses]);
 
   const emptyText = !input
-    ? scope === 'bible' ? 'Saisissez un mot ou une référence, par exemple Jean 3:16.' : 'Saisissez un mot ou un numéro de verset.'
-    : page?.error ?? 'Aucun passage trouvé.';
+    ? t('bible.searchMinChars')
+    : page?.error ?? t('bible.searchEmpty');
 
   return (
     <KeyboardAvoidingContainer style={s.root}>
@@ -102,7 +104,7 @@ export function BibleSearch({ book, chapter, verses, inset, onOpen }: Props) {
         <SearchBar
           value={query}
           onChangeText={setQuery}
-          placeholder={scope === 'bible' ? 'Un mot ou une référence (ex: Jean 3:16)' : `Dans ${book.name} ${chapter}`}
+          placeholder={scope === 'bible' ? t('bible.searchPlaceholder') : `${book.name} ${chapter}`}
           autoFocus
         />
         <View style={s.scopes} accessibilityRole="tablist">
@@ -114,7 +116,9 @@ export function BibleSearch({ book, chapter, verses, inset, onOpen }: Props) {
               onPress={() => setScope(option)}
               style={({ pressed }) => [s.scope, scope === option && s.selected, pressed && s.pressed]}
             >
-              <Text style={[s.scopeText, scope === option && s.accent]}>{option === 'bible' ? 'Toute la Bible' : 'Ce chapitre'}</Text>
+              <Text style={[s.scopeText, scope === option && s.accent]}>
+                {option === 'bible' ? t('bible.tabBible') : t('bible.chapterLabel', { chapter })}
+              </Text>
             </Pressable>
           ))}
         </View>
