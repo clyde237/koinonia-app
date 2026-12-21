@@ -38,6 +38,7 @@ import { parseBibleReference } from '../lib/bible-reference';
 import { useKeyboardVisible } from '../lib/keyboard';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 import { KeyboardAvoidingContainer } from './KeyboardAvoidingContainer';
 
 type Props = {
@@ -62,6 +63,7 @@ export function CantiquesTab({
   fontMetrics,
 }: Props) {
   const { isDark, colors: c } = useTheme();
+  const { t } = useLanguage();
   const s = useMemo(() => createStyles(c, isDark), [c, isDark]);
   const keyboardVisible = useKeyboardVisible();
 
@@ -341,13 +343,13 @@ export function CantiquesTab({
             </View>
             <View style={s.heroPill}>
               <Text style={s.heroPillText}>
-                {SAF_RECUEIL.code} · {SAF_RECUEIL.total} cantiques
+                {t('hymns.badge', { count: SAF_RECUEIL.total })}
               </Text>
             </View>
           </View>
-          <Text style={s.heroTitle}>{SAF_RECUEIL.title}</Text>
+          <Text style={s.heroTitle}>{t('hymns.title')}</Text>
           <Text style={s.heroSubtitle}>
-            Recherche instantanée par numéro, titre, thème ou paroles — accessible hors ligne.
+            {t('hymns.subtitle')}
           </Text>
         </LinearGradient>
       </View>
@@ -364,12 +366,12 @@ export function CantiquesTab({
           value={query}
           onChangeText={setQuery}
           onFocus={scrollToSearch}
-          placeholder="N° (ex. 45), titre ou parole..."
+          placeholder={t('hymns.searchPlaceholder')}
           placeholderTextColor={c.muted}
           returnKeyType="search"
           autoCorrect={false}
           style={s.searchInput}
-          accessibilityLabel="Rechercher un cantique"
+          accessibilityLabel={t('hymns.searchPlaceholder')}
         />
         {query.length > 0 && (
           <Pressable

@@ -14,6 +14,7 @@ import {
 import { ArrowLeft, Bell, Moon, Search, Sun } from 'lucide-react-native';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 import { BetaBadge } from './BetaBadge';
 
 export interface AppHeaderProps {
@@ -88,6 +89,8 @@ export const AppHeader = memo(function AppHeader({
   style,
 }: AppHeaderProps) {
   const { isDark, colors: c, toggleTheme } = useTheme();
+  const { t } = useLanguage();
+  const resolvedBackLabel = backAccessibilityLabel === 'Retour' ? t('common.back') : backAccessibilityLabel;
   const { width, fontScale } = useWindowDimensions();
   const [measuredWidth, setMeasuredWidth] = useState<number>();
   const s = useMemo(() => createHeaderStyles(c, isDark), [c, isDark]);
@@ -99,7 +102,7 @@ export const AppHeader = memo(function AppHeader({
   const stacked = !isLogo && availableWidth - sideWidth < 172 * fontScale;
 
   const back = !isLogo && onBack && (
-    <HeaderButton label={backAccessibilityLabel} onPress={onBack} styles={s}>
+    <HeaderButton label={resolvedBackLabel} onPress={onBack} styles={s}>
       <ArrowLeft size={iconSize} color={c.text} strokeWidth={iconStroke} />
     </HeaderButton>
   );
@@ -131,7 +134,7 @@ export const AppHeader = memo(function AppHeader({
           {actionCount > 0 && (
             <View style={[s.actions, stacked && s.actionsEnd]}>
               {showThemeToggle && (
-                <HeaderButton label={isDark ? 'Passer en mode jour' : 'Passer en mode nuit'} onPress={toggleTheme} styles={s}>
+                <HeaderButton label={isDark ? t('common.themeToLight') : t('common.themeToDark')} onPress={toggleTheme} styles={s}>
                   {isDark
                     ? <Sun size={iconSize} color={c.action} strokeWidth={iconStroke} />
                     : <Moon size={iconSize} color={c.text} strokeWidth={iconStroke} />}

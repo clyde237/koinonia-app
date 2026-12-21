@@ -21,6 +21,7 @@
     },
     "android": {
       "package": "com.clyde237.koinonia",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -65,7 +66,8 @@
         }
       ],
       "./plugins/withExpoVideoNotificationControls",
-      "expo-audio"
+      "expo-audio",
+      "expo-localization"
     ],
     "extra": {
       "eas": {

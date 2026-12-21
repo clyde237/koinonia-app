@@ -47,6 +47,7 @@ import { DEFAULT_BIBLE_PASSAGE, loadBibleHighlights, loadBiblePosition, saveBibl
 import { type Cantique } from '../data/cantiques';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 import { AppHeader } from './AppHeader';
 import { BibleSearch } from './BibleSearch';
 import { CantiquesTab } from './CantiquesTab';
@@ -94,6 +95,7 @@ export function BibleScreen({
   onDetailOpenChange,
 }: Props) {
   const { isDark, colors: c, toggleTheme } = useTheme();
+  const { t } = useLanguage();
   const s = useMemo(() => createBibleStyles(c, isDark), [c, isDark]);
   const { width, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -402,14 +404,14 @@ export function BibleScreen({
       <FiligraneWatermark opacity={0.15} />
       {/* Top Header unifié */}
       <AppHeader
-        title="La Bible"
-        badgeLabel="LSG 1910"
+        title={t('bible.title')}
+        badgeLabel={t('bible.versionLabel')}
         onBack={onBack ? goBack : undefined}
-        backAccessibilityLabel={isSearchVisible ? 'Retour à la lecture' : 'Retour'}
+        backAccessibilityLabel={isSearchVisible ? t('common.back') : t('common.back')}
         searchAction={activeTab === 'bible' ? {
           active: isSearchVisible,
           onPress: () => { setSelectedVerses([]); setIsSearchVisible(prev => !prev); },
-          accessibilityLabel: isSearchVisible ? 'Fermer la recherche de versets' : 'Rechercher un verset',
+          accessibilityLabel: t('common.search'),
           disabled: !activeChapter,
         } : undefined}
         onOpenNotifications={onOpenNotifications}
@@ -422,7 +424,7 @@ export function BibleScreen({
         <View style={s.tabBar}>
           <Pressable
             accessibilityRole="tab"
-            accessibilityLabel="Onglet Bible"
+            accessibilityLabel={t('bible.tabBible')}
             accessibilityState={{ selected: activeTab === 'bible' }}
             onPress={() => setActiveTab('bible')}
             style={({ pressed }) => [
@@ -433,13 +435,13 @@ export function BibleScreen({
           >
             <BookOpen size={17} color={activeTab === 'bible' ? c.action : c.muted} strokeWidth={1.5} />
             <Text style={[s.tabLabel, activeTab === 'bible' && s.tabLabelActive]}>
-              Bible
+              {t('bible.tabBible')}
             </Text>
           </Pressable>
 
           <Pressable
             accessibilityRole="tab"
-            accessibilityLabel="Onglet Cantiques, Sur les ailes de la foi"
+            accessibilityLabel={t('bible.tabHymns')}
             accessibilityState={{ selected: activeTab === 'cantiques' }}
             onPress={() => { setActiveTab('cantiques'); setIsSearchVisible(false); setSelectedVerses([]); }}
             style={({ pressed }) => [
@@ -450,7 +452,7 @@ export function BibleScreen({
           >
             <Music size={17} color={activeTab === 'cantiques' ? c.action : c.muted} strokeWidth={1.5} />
             <Text style={[s.tabLabel, activeTab === 'cantiques' && s.tabLabelActive]}>
-              Cantiques
+              {t('bible.tabHymns')}
             </Text>
           </Pressable>
         </View>
@@ -495,7 +497,7 @@ export function BibleScreen({
               <View style={s.selectorInfo}>
                 <View style={s.testamentBadge}>
                   <Text style={s.testamentBadgeText}>
-                    {currentBook.testament === 'AT' ? 'Ancien Testament' : 'Nouveau Testament'}
+                    {currentBook.testament === 'AT' ? t('bible.oldTestament') : t('bible.newTestament')}
                   </Text>
                 </View>
                 <View style={s.bookNameRow}>

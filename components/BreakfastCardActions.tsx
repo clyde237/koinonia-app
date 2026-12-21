@@ -2,6 +2,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BookOpen, Download, Play, Share2 } from 'lucide-react-native';
 import { fonts } from '../lib/theme';
+import { useLanguage } from '../lib/LanguageContext';
 
 type Actions = {
   onWatch?: () => void;
@@ -11,6 +12,7 @@ type Actions = {
 };
 
 export function BreakfastCardActions({ onWatch, onRead, onShare, onDownload }: Actions) {
+  const { t } = useLanguage();
   return (
     <View style={s.actions}>
       {(onWatch || onRead) && (
@@ -18,20 +20,20 @@ export function BreakfastCardActions({ onWatch, onRead, onShare, onDownload }: A
           {onWatch && (
             <Pressable accessibilityRole="button" onPress={onWatch} style={({ pressed }) => [s.labelButton, s.primary, pressed && s.pressed]}>
               <Play size={19} color="#0B2929" fill="#0B2929" />
-              <Text style={[s.label, s.primaryText]}>Regarder</Text>
+              <Text style={[s.label, s.primaryText]}>{t('breakfasts.playVideo')}</Text>
             </Pressable>
           )}
           {onRead && (
             <Pressable accessibilityRole="button" onPress={onRead} style={({ pressed }) => [s.labelButton, !onWatch && s.primary, pressed && s.pressed]}>
               <BookOpen size={19} color={onWatch ? 'white' : '#0B2929'} />
-              <Text style={[s.label, !onWatch && s.primaryText]}>Lire</Text>
+              <Text style={[s.label, !onWatch && s.primaryText]}>{t('breakfasts.readText')}</Text>
             </Pressable>
           )}
         </View>
       )}
       <View style={s.utilityRow}>
-        <BreakfastIconAction label="Partager le Breakfast" icon={Share2} onPress={onShare} />
-        <BreakfastIconAction label="Télécharger le Breakfast" icon={Download} onPress={onDownload} />
+        <BreakfastIconAction label={t('breakfasts.share')} icon={Share2} onPress={onShare} />
+        <BreakfastIconAction label={t('breakfasts.download')} icon={Download} onPress={onDownload} />
       </View>
     </View>
   );

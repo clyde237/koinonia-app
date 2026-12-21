@@ -26,6 +26,7 @@ import {
 import { AppNotification, NotificationCategory } from '../data/notifications';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 
 type Props = {
   visible: boolean;
@@ -45,6 +46,7 @@ export function NotificationsMenu({
   onOpenSettings,
 }: Props) {
   const { isDark, colors: c } = useTheme();
+  const { t } = useLanguage();
   const s = useMemo(() => createNotificationStyles(c, isDark), [c, isDark]);
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -101,10 +103,10 @@ export function NotificationsMenu({
           {/* Header */}
           <View style={s.menuHeader}>
             <View style={s.titleRow}>
-              <Text accessibilityRole="header" style={s.menuTitle}>Notifications</Text>
+              <Text accessibilityRole="header" style={s.menuTitle}>{t('home.notificationsTitle')}</Text>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Fermer"
+                accessibilityLabel={t('common.close')}
                 onPress={onClose}
                 style={({ pressed }) => [s.closeBtn, pressed && s.pressed]}
               >
@@ -114,16 +116,16 @@ export function NotificationsMenu({
             {unreadCount > 0 && (
               <View style={s.readActions}>
                 <Text accessibilityLiveRegion="polite" style={s.unreadCount}>
-                  {unreadCount === 1 ? '1 non lue' : `${unreadCount} non lues`}
+                  {t('nav.unread', { count: unreadCount })}
                 </Text>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Tout marquer comme lu"
+                  accessibilityLabel={t('home.markAllRead')}
                   onPress={onMarkAllAsRead}
                   style={({ pressed }) => [s.markAllBtn, pressed && s.pressed]}
                 >
                   <CheckCheck size={18} color={c.action} strokeWidth={controls.iconStroke} />
-                  <Text style={s.markAllText}>Tout lire</Text>
+                  <Text style={s.markAllText}>{t('home.markAllRead')}</Text>
                 </Pressable>
               </View>
             )}
@@ -135,8 +137,8 @@ export function NotificationsMenu({
               <View style={s.emptyIconCircle}>
                 <Bell size={24} color={c.muted} strokeWidth={1.5} />
               </View>
-              <Text style={s.emptyTitle}>Tout est calme</Text>
-              <Text style={s.emptySubtitle}>Vous n’avez aucune notification pour le moment.</Text>
+              <Text style={s.emptyTitle}>{t('home.notificationsTitle')}</Text>
+              <Text style={s.emptySubtitle}>{t('home.noNotifications')}</Text>
             </View>
           ) : (
             <ScrollView

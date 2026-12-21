@@ -80,6 +80,7 @@ import { BreakfastDefaultBackdrop } from './BreakfastDefaultBackdrop';
 import { DownloadModal, type DownloadRequest } from './DownloadModal';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 import { BreakfastsScreen } from './BreakfastsScreen';
 import { GroupsScreen } from './GroupsScreen';
 import { BIBLE_FONT_SIZES, BibleScreen, type FontSizeMode } from './BibleScreen';
@@ -227,6 +228,7 @@ function FlameWatermark() {
 
 export function HomeScreen(props: Props) {
   const { isDark, colors: c, toggleTheme } = useTheme();
+  const { t, locale } = useLanguage();
   const s = useMemo(() => createStyles(c, isDark), [c, isDark]);
 
   function SectionTitle({ children, action, actionLabel }: { children: ReactNode; action?: () => void; actionLabel?: string }) {
@@ -235,7 +237,7 @@ export function HomeScreen(props: Props) {
         <Text accessibilityRole="header" style={s.sectionTitle}>{children}</Text>
         {action && actionLabel && (
           <Pressable accessibilityRole="button" accessibilityLabel={actionLabel} onPress={action} style={({ pressed }) => [s.textAction, pressed && s.pressed]}>
-            <Text style={s.link}>Tout voir</Text>
+            <Text style={s.link}>{t('common.seeAll')}</Text>
           </Pressable>
         )}
       </View>
@@ -744,7 +746,7 @@ export function HomeScreen(props: Props) {
   const sheetTitle = !sheet ? '' : sheet.kind === 'breakfast' ? (sheet.mode === 'read' ? 'Votre méditation' : 'Regarder le Breakfast')
     : community ? community.name
     : sheet.kind === 'event' ? sheet.event.title
-    : ({ notifications: 'Notifications', profile: 'Mon profil', breakfasts: 'Les Breakfasts', groups: 'Communautés', settings: 'Réglages', events: 'Prochains événements', more: 'Plus' } as Record<string, string>)[sheet.kind];
+    : ({ notifications: t('home.notificationsTitle'), profile: t('settings.accountSection'), breakfasts: t('breakfasts.title'), groups: t('groups.title'), settings: t('settings.title'), events: t('home.upcomingEvents'), more: t('home.moreMenuTitle') } as Record<string, string>)[sheet.kind];
 
   const communityRow = (group: CommunityItem, index: number) => {
     const isPending = group.myStatus === 'pending';
@@ -765,11 +767,11 @@ export function HomeScreen(props: Props) {
         <View style={s.grow}>
           <Text style={s.communityName}>{group.name}</Text>
           {isPending ? (
-            <Text style={s.pending}>Demande en attente</Text>
+            <Text style={s.pending}>{t('groups.pending')}</Text>
           ) : isMember ? (
-            <Text style={[s.pending, { color: c.action }]}>Membre · {group.membersCount} membre(s)</Text>
+            <Text style={[s.pending, { color: c.action }]}>{t('groups.member')} · {t('groups.membersCount', { count: group.membersCount })}</Text>
           ) : (
-            <Text style={s.badgeText}>{group.category} · {group.membersCount} membre(s)</Text>
+            <Text style={s.badgeText}>{group.category} · {t('groups.membersCount', { count: group.membersCount })}</Text>
           )}
         </View>
         {unread > 0 && (
@@ -777,7 +779,7 @@ export function HomeScreen(props: Props) {
             <Text style={s.unreadBadgeText}>{formatUnreadCountBadge(unread)}</Text>
           </View>
         )}
-        {group.readOnly ? <View style={s.neutralBadge}><Text style={s.badgeText}>Lecture seule</Text></View> : <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />}
+        {group.readOnly ? <View style={s.neutralBadge}><Text style={s.badgeText}>{t('groups.readOnlyNotice')}</Text></View> : <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />}
       </Pressable>
     );
   };
@@ -814,9 +816,9 @@ export function HomeScreen(props: Props) {
             />
 
             <View style={s.welcome}>
-              <Text style={s.greeting}>Bonjour, {firstName}</Text>
+              <Text style={s.greeting}>{t('home.greetingMorning')}, {firstName}</Text>
               <Text accessibilityRole="header" textBreakStrategy="balanced" lineBreakStrategyIOS="push-out" style={[s.welcomeTitle, compact && s.welcomeTitleCompact]}>
-                Que ta journée commence dans la paix
+                {locale === 'en' ? 'May your day begin in peace' : 'Que ta journée commence dans la paix'}
               </Text>
             </View>
 
@@ -845,7 +847,7 @@ export function HomeScreen(props: Props) {
                     <View style={s.heroContent}>
                       <View style={s.dailyBadge}>
                         <Text style={s.dailyBadgeText}>
-                          {isPlayingArchiveOnHome ? 'Lecture en cours' : 'Breakfast du jour'}
+                          {isPlayingArchiveOnHome ? t('breakfasts.loadingBreakfast') : t('home.dailyBreakfast')}
                         </Text>
                       </View>
                       <View style={s.heroSpacer} />
@@ -867,7 +869,7 @@ export function HomeScreen(props: Props) {
                   <LinearGradient colors={['rgba(17,26,42,0.04)', 'rgba(13,27,29,0.34)', 'rgba(8,23,24,0.82)']} locations={[0, 0.48, 1]} style={[StyleSheet.absoluteFill, s.coverImage]} />
                   <FlameWatermark />
                   <View style={s.heroContent}>
-                    <View style={s.dailyBadge}><Text style={s.dailyBadgeText}>Breakfast du jour</Text></View>
+                    <View style={s.dailyBadge}><Text style={s.dailyBadgeText}>{t('home.dailyBreakfast')}</Text></View>
                     <View style={s.heroSpacer} />
                     {breakfastLoading ? (
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -877,14 +879,14 @@ export function HomeScreen(props: Props) {
                     ) : (
                       <>
                         <Text accessibilityRole="header" textBreakStrategy="balanced" lineBreakStrategyIOS="push-out" style={[s.heroTitle, compact && s.heroTitleCompact]}>
-                          Aucun Breakfast publié pour le moment
+                          {t('breakfasts.emptyList')}
                         </Text>
                         <Text style={[s.heroMeta, { marginBottom: 14 }]}>
-                          Dès qu’un Breakfast sera publié depuis Koinonia Admin, il apparaîtra ici automatiquement.
+                          {t('breakfasts.offlineNotice')}
                         </Text>
                         <Pressable
                           accessibilityRole="button"
-                          accessibilityLabel="Actualiser les Breakfasts"
+                          accessibilityLabel={t('common.retry')}
                           onPress={() => { syncBreakfasts(true); }}
                           style={({ pressed }) => [
                             {
@@ -901,7 +903,7 @@ export function HomeScreen(props: Props) {
                             pressed && s.pressed,
                           ]}
                         >
-                          <Text style={{ fontFamily: fonts.heading, fontSize: 14, color: c.onHero }}>Actualiser</Text>
+                          <Text style={{ fontFamily: fonts.heading, fontSize: 14, color: c.onHero }}>{t('common.retry')}</Text>
                         </Pressable>
                       </>
                     )}
@@ -931,27 +933,26 @@ export function HomeScreen(props: Props) {
             {isPlayingArchiveOnHome && fullDailyBreakfast && !playbackSequence && (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Revenir au Breakfast du jour : ${fullDailyBreakfast.title}`}
+                accessibilityLabel={`${t('home.dailyBreakfast')} : ${fullDailyBreakfast.title}`}
                 onPress={() => selectWatchingBreakfast(undefined)}
                 style={({ pressed }) => [s.dailySwitchBar, s.softShadow, pressed && s.pressed]}
               >
                 <View style={s.grow}>
-                  <Text style={s.dailySwitchEyebrow}>Breakfast du jour</Text>
+                  <Text style={s.dailySwitchEyebrow}>{t('home.dailyBreakfast')}</Text>
                   <Text numberOfLines={1} style={s.dailySwitchTitle}>{fullDailyBreakfast.title}</Text>
                 </View>
-                <Text style={s.dailySwitchAction}>Ouvrir</Text>
+                <Text style={s.dailySwitchAction}>{t('common.open')}</Text>
               </Pressable>
             )}
 
             <View style={[s.verseCard, s.softShadow]}>
               <View style={s.verseHeader}>
-                <Text accessibilityRole="header" style={s.sectionTitle}>Verset du jour</Text>
-                <Pressable accessibilityRole="button" accessibilityLabel="Partager le verset du jour" onPress={shareVerse} style={({ pressed }) => [s.iconButton, s.shareButton, pressed && s.pressed]}><Share2 size={21} color={c.text} strokeWidth={1.5} /></Pressable>
+                <Text accessibilityRole="header" style={s.sectionTitle}>{t('home.dailyVerseTitle')}</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel={t('breakfasts.share')} onPress={shareVerse} style={({ pressed }) => [s.iconButton, s.shareButton, pressed && s.pressed]}><Share2 size={21} color={c.text} strokeWidth={1.5} /></Pressable>
               </View>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${dailyVerseDisplay.verse.text}. ${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}, verset ${dailyVerseDisplay.verse.number}.`}
-                accessibilityHint={`Ouvre ${dailyVerseDisplay.passageRefLabel ?? `${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.passage.chapter}${dailyVerseDisplay.passage.verse ? `, verset ${dailyVerseDisplay.passage.verse}` : ''}`} dans la Bible`}
+                accessibilityLabel={`${dailyVerseDisplay.verse.text}. ${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}, ${dailyVerseDisplay.verse.number}.`}
                 onPress={() => openBible(dailyVerseDisplay.passage)}
                 style={({ pressed }) => [s.verseBody, pressed && s.pressed]}
               >
@@ -960,8 +961,8 @@ export function HomeScreen(props: Props) {
                   <Text textBreakStrategy="highQuality" lineBreakStrategyIOS="push-out" style={s.verse}>{dailyVerseDisplay.verse.text}</Text>
                   <Text style={s.reference}>
                     {dailyVerseDisplay.isFromBreakfast && dailyVerseDisplay.passageRefLabel
-                      ? `${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}.${dailyVerseDisplay.verse.number} · Lire le texte (${dailyVerseDisplay.passageRefLabel}) →`
-                      : `${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}.${dailyVerseDisplay.verse.number} · Lire le chapitre →`}
+                      ? `${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}.${dailyVerseDisplay.verse.number} · ${t('home.readPassage')} (${dailyVerseDisplay.passageRefLabel}) →`
+                      : `${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}.${dailyVerseDisplay.verse.number} · ${t('home.readPassage')} →`}
                   </Text>
                 </View>
               </Pressable>
@@ -969,7 +970,7 @@ export function HomeScreen(props: Props) {
 
             {recentBreakfasts.length > 0 && (
               <View style={s.section}>
-                <SectionTitle actionLabel="Voir tous les Breakfasts" action={() => { setSelectedBreakfastId(undefined); setBreakfastInitialTab('watch'); syncBreakfasts(false); setCurrentScreen('breakfasts'); }}>Derniers Breakfasts</SectionTitle>
+                <SectionTitle actionLabel={t('common.seeAll')} action={() => { setSelectedBreakfastId(undefined); setBreakfastInitialTab('watch'); syncBreakfasts(false); setCurrentScreen('breakfasts'); }}>{t('breakfasts.previousTitle')}</SectionTitle>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -gutter }} contentContainerStyle={{ paddingHorizontal: gutter, gap: 12 }}>
                   {recentBreakfasts.map(item => (
                     <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`${hasBreakfastVideo(item) ? 'Regarder' : 'Lire'} ${item.title}, ${item.duration}`} onPress={() => openBreakfast(item, hasBreakfastVideo(item) ? 'watch' : 'read')} style={({ pressed }) => [s.recentCard, { width: compact ? 158 : 174 }, pressed && s.pressed]}>
@@ -991,12 +992,12 @@ export function HomeScreen(props: Props) {
             )}
 
             <View style={s.section}>
-              <SectionTitle actionLabel="Voir toutes les communautés" action={() => { setSelectedGroupId(undefined); syncCommunities(false); setCurrentScreen('groups'); }}>Mes communautés</SectionTitle>
+              <SectionTitle actionLabel={t('common.seeAll')} action={() => { setSelectedGroupId(undefined); syncCommunities(false); setCurrentScreen('groups'); }}>{t('groups.myGroups')}</SectionTitle>
               <View style={[s.communityCard, s.softShadow]}>
                 {communitiesLoading && !communities.length ? (
                   <View style={s.communityRow}>
                     <ActivityIndicator color={c.action} />
-                    <Text style={s.communityName}>Chargement des communautés…</Text>
+                    <Text style={s.communityName}>{t('common.loading')}</Text>
                   </View>
                 ) : communities.length ? (
                   communities.map(communityRow)
@@ -1004,8 +1005,7 @@ export function HomeScreen(props: Props) {
                   <View style={s.communityRow}>
                     <Users size={20} color={c.muted} strokeWidth={1.5} />
                     <View style={s.grow}>
-                      <Text style={s.communityName}>Aucune communauté ouverte pour le moment</Text>
-                      <Text style={s.badgeText}>Tirez vers le bas pour actualiser.</Text>
+                      <Text style={s.communityName}>{t('groups.emptyGroups')}</Text>
                     </View>
                   </View>
                 )}
@@ -1015,14 +1015,14 @@ export function HomeScreen(props: Props) {
             {events.length > 0 && featuredEvent && (
               <View style={s.section}>
                 <SectionTitle
-                  actionLabel={events.length > 1 ? `Voir tous (${events.length})` : undefined}
+                  actionLabel={events.length > 1 ? `${t('common.seeAll')} (${events.length})` : undefined}
                   action={() => setSheet({ kind: 'events' })}
                 >
-                  Événements
+                  {t('home.upcomingEvents')}
                 </SectionTitle>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`Voir l’événement ${featuredEvent.title}, le ${formatEventShortDate(featuredEvent.eventDate)} à ${featuredEvent.location}`}
+                  accessibilityLabel={`${featuredEvent.title}, ${formatEventShortDate(featuredEvent.eventDate)}`}
                   onPress={() => setSheet({ kind: 'event', event: featuredEvent })}
                   style={({ pressed }) => [s.eventCard, s.softShadow, { marginTop: 0 }, pressed && s.pressed]}
                 >
@@ -1036,7 +1036,7 @@ export function HomeScreen(props: Props) {
                   <View style={s.grow}>
                     <View style={s.eventBadge}>
                       <Text style={s.eventBadgeText}>
-                        {featuredEvent.featured ? 'À la une' : 'Prochain événement'}
+                        {featuredEvent.featured ? t('home.featuredEvent') : t('home.upcomingEvents')}
                       </Text>
                     </View>
                     <Text style={s.eventTitle}>{featuredEvent.title}</Text>
@@ -1051,13 +1051,13 @@ export function HomeScreen(props: Props) {
 
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Librairie, bientôt disponible"
+              accessibilityLabel={t('home.openLibrary')}
               onPress={() => setCurrentScreen('library')}
               style={({ pressed }) => [s.library, pressed && s.pressed]}
             >
               <BookMarked size={25} color={c.text} strokeWidth={1.5} />
-              <Text style={[s.libraryTitle, s.grow]}>Librairie</Text>
-              <View style={s.neutralBadge}><Text style={s.badgeText}>À venir</Text></View>
+              <Text style={[s.libraryTitle, s.grow]}>{t('home.openLibrary')}</Text>
+              <View style={s.neutralBadge}><Text style={s.badgeText}>{t('library.comingSoonTitle')}</Text></View>
               <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />
             </Pressable>
           </ScrollView>
@@ -1244,8 +1244,8 @@ export function HomeScreen(props: Props) {
                       <Users size={22} color={c.action} strokeWidth={1.7} />
                     </View>
                     <View style={s.grow}>
-                      <Text style={s.moreMenuTitle}>Groupes</Text>
-                      <Text style={s.detailMeta}>Communautés, prière et échanges</Text>
+                      <Text style={s.moreMenuTitle}>{t('home.moreGroupsTitle')}</Text>
+                      <Text style={s.detailMeta}>{t('home.moreGroupsDesc')}</Text>
                     </View>
                     {totalCommunityUnread > 0 && (
                       <View style={s.unreadBadge}>
@@ -1257,7 +1257,7 @@ export function HomeScreen(props: Props) {
 
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Librairie, ouvrages et ressources chrétiennes"
+                    accessibilityLabel={t('home.moreLibraryTitle')}
                     onPress={() => {
                       setSheet(null);
                       setCurrentScreen('library');
@@ -1268,11 +1268,11 @@ export function HomeScreen(props: Props) {
                       <BookMarked size={22} color={c.amberText} strokeWidth={1.7} />
                     </View>
                     <View style={s.grow}>
-                      <Text style={s.moreMenuTitle}>Librairie</Text>
-                      <Text style={s.detailMeta}>Ouvrages et ressources chrétiennes</Text>
+                      <Text style={s.moreMenuTitle}>{t('home.moreLibraryTitle')}</Text>
+                      <Text style={s.detailMeta}>{t('home.moreLibraryDesc')}</Text>
                     </View>
                     <View style={s.neutralBadge}>
-                      <Text style={s.badgeText}>À venir</Text>
+                      <Text style={s.badgeText}>{t('library.comingSoonTitle')}</Text>
                     </View>
                     <ChevronRight size={20} color={c.muted} strokeWidth={1.6} />
                   </Pressable>

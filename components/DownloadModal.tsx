@@ -4,6 +4,7 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Download, FileText, Film, Headphones, X } from 'lucide-react-native';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 import { controls, fonts } from '../lib/theme';
 import type { DownloadFormat } from '../lib/breakfast-api';
 import { saveBreakfastToDevice } from '../lib/breakfast-device-downloads';
@@ -25,6 +26,7 @@ export function DownloadModal({ request: { item, mode }, onClose }: {
   onClose: () => void;
 }) {
   const { colors: c, isDark } = useTheme();
+  const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState<DownloadFormat>();
   const [saved, setSaved] = useState<DownloadFormat[]>([]);
@@ -53,15 +55,15 @@ export function DownloadModal({ request: { item, mode }, onClose }: {
   return (
     <Modal visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
       <View style={s.root}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Fermer le téléchargement" onPress={close} disabled={!!busy} style={s.scrim} />
+        <Pressable accessibilityRole="button" accessibilityLabel={t('common.close')} onPress={close} disabled={!!busy} style={s.scrim} />
         <View accessibilityViewIsModal style={[s.sheet, { backgroundColor: isDark ? c.surfaceRaised : c.canvas, paddingBottom: Math.max(insets.bottom, 16) }]}>
           <View style={[s.handle, { backgroundColor: c.divider }]} />
           <View style={s.header}>
             <View style={s.grow}>
-              <Text accessibilityRole="header" style={[s.title, { color: c.text }]}>Télécharger le Breakfast</Text>
+              <Text accessibilityRole="header" style={[s.title, { color: c.text }]}>{t('breakfasts.download')}</Text>
               <Text style={[s.subtitle, { color: c.muted }]}>{item.title}</Text>
             </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="Fermer" disabled={!!busy} onPress={close} style={[s.close, { backgroundColor: c.surface, borderColor: c.divider }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('common.close')} disabled={!!busy} onPress={close} style={[s.close, { backgroundColor: c.surface, borderColor: c.divider }]}>
               <X size={22} color={c.text} strokeWidth={1.8} />
             </Pressable>
           </View>

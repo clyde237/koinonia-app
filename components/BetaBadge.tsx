@@ -1,16 +1,18 @@
 import { StyleSheet, Text } from 'react-native';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 import { fonts } from '../lib/theme';
 
 export function BetaBadge() {
   const { colors } = useTheme();
+  const { t } = useLanguage();
   return (
     <Text
-      accessibilityLabel="Version bêta"
+      accessibilityLabel={t('common.beta')}
       numberOfLines={1}
       style={[styles.badge, { backgroundColor: colors.badgeBg, color: colors.badgeText }]}
     >
-      BETA
+      {t('common.beta')}
     </Text>
   );
 }

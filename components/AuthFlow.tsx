@@ -21,6 +21,8 @@ import { PhoneInput } from './PhoneInput';
 import { FiligraneWatermark } from './FiligraneWatermark';
 import { controls } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
+import { LanguageToggle } from './LanguageToggle';
 
 type Colors = {
   background: string; surface: string; text: string; muted: string;
@@ -35,6 +37,7 @@ const topics = ['Prière', 'Foi', 'Vie chrétienne', 'Famille', 'Croissance spir
 
 export function AuthFlow({ colors }: Props) {
   const { isDark, toggleTheme } = useTheme();
+  const { t } = useLanguage();
   const [screen, setScreen] = useState<Screen>('login');
   const [step, setStep] = useState(0);
   const [name, setName] = useState('');
@@ -252,7 +255,7 @@ export function AuthFlow({ colors }: Props) {
     syncedOnlineUser.current = null;
     setOfflineSnapshot(null);
     setRestoreError('');
-    setScreen('login'); setPassword(''); setCurrentPassword(''); setNotice('Vous êtes déconnecté.');
+    setScreen('login'); setPassword(''); setCurrentPassword(''); setNotice(t('auth.signedOutNotice'));
   });
 
   const heading = { color: colors.text };
@@ -268,10 +271,10 @@ export function AuthFlow({ colors }: Props) {
     setScreen(next);
   };
   const validate = () => {
-    if (screen === 'register' && !name.trim()) { setError('Indiquez votre nom d’affichage.'); return false; }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError('Saisissez une adresse e-mail valide.'); return false; }
-    if (!password) { setError('Saisissez votre mot de passe.'); return false; }
-    if (screen === 'register' && password.length < 8) { setError('Le mot de passe doit contenir au moins 8 caractères.'); return false; }
+    if (screen === 'register' && !name.trim()) { setError(t('auth.validation.nameRequired')); return false; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError(t('auth.validation.invalidEmail')); return false; }
+    if (!password) { setError(t('auth.validation.passwordRequired')); return false; }
+    if (screen === 'register' && password.length < 8) { setError(t('auth.validation.passwordMin')); return false; }
     setError('');
     return true;
   };
@@ -283,44 +286,44 @@ export function AuthFlow({ colors }: Props) {
         ? await authClient.signUp.email({ name: name.trim(), email: email.trim(), password })
         : await authClient.signIn.email({ email: email.trim(), password });
       if (result.error) {
-        if (result.error.code === 'EMAIL_NOT_VERIFIED') { setScreen('verify'); setNotice('Vérifiez votre adresse e-mail pour continuer.'); return; }
+        if (result.error.code === 'EMAIL_NOT_VERIFIED') { setScreen('verify'); setNotice(t('auth.validation.verifyPrompt')); return; }
         throw new Error(accountError(result.error));
       }
       setPassword('');
       if (!result.data?.token) {
-        setScreen('verify'); setNotice('Votre compte a été créé. Vérifiez votre adresse e-mail pour continuer.');
+        setScreen('verify'); setNotice(t('auth.validation.accountCreatedVerify'));
       }
       // La session réactive recharge le profil puis décide entre onboarding et accueil.
     });
   };
 
   const sendCode = (type: 'email-verification' | 'forget-password') => run(async () => {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) throw new Error('Saisissez une adresse e-mail valide.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) throw new Error(t('auth.validation.invalidEmail'));
     const result = await authClient.emailOtp.sendVerificationOtp({ email: email.trim(), type });
     if (result.error) throw new Error(accountError(result.error));
     setOtp('');
     if (type === 'forget-password') { setPassword(''); setScreen('reset'); }
-    setNotice('Si votre compte est éligible, un code a été envoyé à cette adresse.');
+    setNotice(t('auth.validation.codeSentIfEligible'));
   });
   const confirmCode = () => run(async () => {
-    if (!/^\d{6}$/.test(otp.trim())) throw new Error('Saisissez le code à 6 chiffres.');
+    if (!/^\d{6}$/.test(otp.trim())) throw new Error(t('auth.validation.otpInvalid'));
     const result = await authClient.emailOtp.verifyEmail({ email: email.trim(), otp: otp.trim() });
     if (result.error) throw new Error(accountError(result.error));
-    setOtp(''); setScreen(session?.user && profileCompleted ? 'home' : 'login'); setNotice('Adresse e-mail vérifiée.');
+    setOtp(''); setScreen(session?.user && profileCompleted ? 'home' : 'login'); setNotice(t('auth.validation.emailVerified'));
   });
   const resetPassword = () => run(async () => {
-    if (!/^\d{6}$/.test(otp.trim())) throw new Error('Saisissez le code à 6 chiffres.');
-    if (password.length < 8 || password.length > 128) throw new Error('Utilisez un mot de passe de 8 à 128 caractères.');
+    if (!/^\d{6}$/.test(otp.trim())) throw new Error(t('auth.validation.otpInvalid'));
+    if (password.length < 8 || password.length > 128) throw new Error(t('auth.validation.passwordRange'));
     const result = await authClient.emailOtp.resetPassword({ email: email.trim(), otp: otp.trim(), password });
     if (result.error) throw new Error(accountError(result.error));
-    setPassword(''); setOtp(''); setScreen('login'); setNotice('Mot de passe modifié. Connectez-vous avec le nouveau mot de passe.');
+    setPassword(''); setOtp(''); setScreen('login'); setNotice(t('auth.validation.passwordUpdated'));
   });
   const changePassword = () => run(async () => {
-    if (password.length < 8 || password.length > 128) throw new Error('Utilisez un mot de passe de 8 à 128 caractères.');
+    if (password.length < 8 || password.length > 128) throw new Error(t('auth.validation.passwordRange'));
     const result = await authClient.changePassword({ currentPassword, newPassword: password, revokeOtherSessions: true });
     if (result.error) throw new Error(accountError(result.error));
     setPassword(''); setCurrentPassword(''); setScreen('home');
-    Alert.alert('Mot de passe modifié', 'Votre nouveau mot de passe est enregistré. Les autres sessions ont été fermées.');
+    Alert.alert(t('auth.validation.passwordChangedTitle'), t('auth.validation.passwordChangedBody'));
   });
 
   const button = (title: string, onPress: () => void, compact = false) => (
@@ -381,7 +384,7 @@ export function AuthFlow({ colors }: Props) {
           underlineColorAndroid="transparent"
           style={[styles.passwordInput, { color: colors.text }]}
         />
-        <Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'Masquer les mots de passe' : 'Afficher les mots de passe'} onPress={() => setShowPassword(value => !value)} style={({ pressed }) => [styles.eye, pressed && styles.pressed]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={showPassword ? t('auth.hidePassword') : t('auth.showPassword')} onPress={() => setShowPassword(value => !value)} style={({ pressed }) => [styles.eye, pressed && styles.pressed]}>
           {showPassword ? <EyeOff size={22} color={colors.action} strokeWidth={controls.iconStroke} /> : <Eye size={22} color={colors.action} strokeWidth={controls.iconStroke} />}
         </Pressable>
       </View>
@@ -523,9 +526,9 @@ export function AuthFlow({ colors }: Props) {
 
   if (!offlineChecked || (!offlineSnapshot && (checking || sessionPending || restoreError))) {
     return <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}><View style={[styles.auth, { padding: 24 }]}>
-      {!offlineChecked || checking || sessionPending ? <><ActivityIndicator color={colors.action} size="large" /><Text style={[styles.intro, body, { textAlign: 'center', marginTop: 16 }]}>Retrouvons votre espace…</Text></> : <>
-        <Text style={[styles.title, heading]}>Connexion au service</Text><Text style={[styles.intro, body]}>{restoreError}</Text>
-        {button('Réessayer', () => setRestoreRevision(value => value + 1))}{link('Se déconnecter', signOut, 'critical')}
+      {!offlineChecked || checking || sessionPending ? <><ActivityIndicator color={colors.action} size="large" /><Text style={[styles.intro, body, { textAlign: 'center', marginTop: 16 }]}>{t('auth.restoringSpace')}</Text></> : <>
+        <Text style={[styles.title, heading]}>{t('auth.serviceUnavailableTitle')}</Text><Text style={[styles.intro, body]}>{restoreError}</Text>
+        {button(t('common.retry'), () => setRestoreRevision(value => value + 1))}{link(t('auth.signOut'), signOut, 'critical')}
         {error ? <Text accessibilityRole="alert" style={[styles.error, heading]}>{error}</Text> : null}
       </>}
     </View></SafeAreaView>;
@@ -538,17 +541,17 @@ export function AuthFlow({ colors }: Props) {
       <KeyboardAvoidingContainer style={styles.flex}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
           <View style={styles.auth}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Retour" disabled={busy} onPress={() => { setPassword(''); setCurrentPassword(''); go(session?.user && profileCompleted ? 'home' : 'login'); }} style={styles.back}><ArrowLeft size={24} color={colors.text} /></Pressable>
-            <Text style={[styles.title, heading]}>{isVerify ? 'Vérifier mon adresse' : isChange ? 'Changer le mot de passe' : screen === 'reset' ? 'Nouveau mot de passe' : 'Mot de passe oublié ?'}</Text>
-            <Text style={[styles.intro, body]}>{isChange ? 'Choisissez un mot de passe de 8 caractères minimum.' : isVerify ? 'Confirmez votre adresse avec le code reçu par e-mail.' : 'Un code envoyé par e-mail vous permet de retrouver votre compte.'}</Text>
-            {!isChange && field('Adresse e-mail', email, setEmail, { autoCapitalize: 'none', keyboardType: 'email-address', autoComplete: 'email' })}
-            {(screen === 'reset' || isVerify) && field('Code à 6 chiffres', otp, setOtp, { keyboardType: 'number-pad', autoComplete: 'one-time-code', maxLength: 6 })}
-            {isChange && secretField('Mot de passe actuel', currentPassword, setCurrentPassword, 'current-password')}
-            {(screen === 'reset' || isChange) && secretField('Nouveau mot de passe', password, setPassword, 'new-password')}
+            <Pressable accessibilityRole="button" accessibilityLabel={t('common.back')} disabled={busy} onPress={() => { setPassword(''); setCurrentPassword(''); go(session?.user && profileCompleted ? 'home' : 'login'); }} style={styles.back}><ArrowLeft size={24} color={colors.text} /></Pressable>
+            <Text style={[styles.title, heading]}>{isVerify ? t('auth.verifyTitle') : isChange ? t('auth.changePasswordTitle') : screen === 'reset' ? t('auth.resetTitle') : t('auth.forgotTitle')}</Text>
+            <Text style={[styles.intro, body]}>{isChange ? t('auth.changePasswordIntro') : isVerify ? t('auth.verifyIntro') : t('auth.forgotIntro')}</Text>
+            {!isChange && field(t('auth.email'), email, setEmail, { autoCapitalize: 'none', keyboardType: 'email-address', autoComplete: 'email' })}
+            {(screen === 'reset' || isVerify) && field(t('auth.otpLabel'), otp, setOtp, { keyboardType: 'number-pad', autoComplete: 'one-time-code', maxLength: 6 })}
+            {isChange && secretField(t('auth.currentPasswordLabel'), currentPassword, setCurrentPassword, 'current-password')}
+            {(screen === 'reset' || isChange) && secretField(t('auth.newPasswordLabel'), password, setPassword, 'new-password')}
             {notice ? <Text accessibilityLiveRegion="polite" style={[styles.hint, { color: colors.action }]}>{notice}</Text> : null}
             {error ? <Text accessibilityRole="alert" style={[styles.error, heading]}>{error}</Text> : null}
-            {button(isVerify ? 'Vérifier mon adresse' : isChange ? 'Enregistrer' : screen === 'reset' ? 'Enregistrer le mot de passe' : 'Recevoir un code', isVerify ? confirmCode : isChange ? changePassword : screen === 'reset' ? resetPassword : () => sendCode('forget-password'))}
-            {(screen === 'reset' || isVerify) && link('Recevoir un nouveau code', () => sendCode(isVerify ? 'email-verification' : 'forget-password'))}
+            {button(isVerify ? t('auth.verifyButton') : isChange ? t('common.save') : screen === 'reset' ? t('auth.savePasswordButton') : t('auth.forgotReceiveCode'), isVerify ? confirmCode : isChange ? changePassword : screen === 'reset' ? resetPassword : () => sendCode('forget-password'))}
+            {(screen === 'reset' || isVerify) && link(t('auth.resendNewCode'), () => sendCode(isVerify ? 'email-verification' : 'forget-password'))}
           </View>
         </ScrollView>
       </KeyboardAvoidingContainer>
@@ -612,7 +615,7 @@ export function AuthFlow({ colors }: Props) {
           {screen === 'login' || screen === 'register' ? (
             <View style={styles.auth}>
               {screen === 'register' && (
-                <Pressable accessibilityRole="button" accessibilityLabel="Retour à la connexion" onPress={() => go('login')} disabled={busy} style={styles.back}>
+                <Pressable accessibilityRole="button" accessibilityLabel={t('auth.backToLogin')} onPress={() => go('login')} disabled={busy} style={styles.back}>
                   <ArrowLeft size={24} color={colors.text} />
                 </Pressable>
               )}
@@ -622,73 +625,85 @@ export function AuthFlow({ colors }: Props) {
                     source={isDark ? require('../assets/logo-koinonia_w.png') : require('../assets/logo-koinonia.png')}
                     style={styles.logo}
                     resizeMode="contain"
-                    accessibilityLabel="Koinonia"
+                    accessibilityLabel={t('common.appName')}
                   />
                   <BetaBadge />
                 </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={isDark ? 'Passer en mode jour' : 'Passer en mode nuit'}
-                  onPress={toggleTheme}
-                  style={styles.themeToggleBtn}
-                >
-                  {isDark ? <Sun size={22} color={colors.action} /> : <Moon size={22} color={colors.text} />}
-                </Pressable>
+                <View style={styles.topControls}>
+                  <LanguageToggle compact disabled={busy} />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={isDark ? t('common.themeToLight') : t('common.themeToDark')}
+                    onPress={toggleTheme}
+                    style={styles.themeToggleBtn}
+                  >
+                    {isDark ? <Sun size={22} color={colors.action} /> : <Moon size={22} color={colors.text} />}
+                  </Pressable>
+                </View>
               </View>
-              <Text accessibilityRole="header" textBreakStrategy="balanced" style={[styles.title, heading]}>{screen === 'register' ? 'Créer un compte' : 'Connexion'}</Text>
-              <Text style={[styles.intro, body]}>{screen === 'register' ? 'Rejoignez votre communauté de foi.' : 'Connectez-vous à votre compte.'}</Text>
-              {screen === 'register' && field('Nom d’affichage', name, setName, { autoCapitalize: 'words', autoComplete: 'name', placeholder: 'Votre nom' })}
-              {field('Adresse e-mail', email, setEmail, { autoCapitalize: 'none', keyboardType: 'email-address', autoComplete: 'email', placeholder: 'vous@exemple.com' })}
+              <Text accessibilityRole="header" textBreakStrategy="balanced" style={[styles.title, heading]}>{screen === 'register' ? t('auth.registerTitle') : t('auth.loginTitle')}</Text>
+              <Text style={[styles.intro, body]}>{screen === 'register' ? t('auth.registerIntro') : t('auth.loginIntro')}</Text>
+              {screen === 'register' && field(t('auth.displayName'), name, setName, { autoCapitalize: 'words', autoComplete: 'name', placeholder: t('auth.displayNamePlaceholder') })}
+              {field(t('auth.email'), email, setEmail, { autoCapitalize: 'none', keyboardType: 'email-address', autoComplete: 'email', placeholder: t('auth.emailPlaceholder') })}
               <View style={styles.field}>
-                <Text style={[styles.label, heading]}>Mot de passe</Text>
+                <Text style={[styles.label, heading]}>{t('auth.password')}</Text>
                 <View style={[styles.passwordField, fieldSurface('Mot de passe')]}>
                   <TextInput
                     {...focusProps('Mot de passe')}
-                    accessibilityLabel="Mot de passe"
+                    accessibilityLabel={t('auth.password')}
                     editable={!busy}
                     value={password}
                     onChangeText={setPassword}
                     secureTextEntry={!showPassword}
                     autoComplete={screen === 'register' ? 'new-password' : 'current-password'}
                     underlineColorAndroid="transparent"
-                    placeholder="Votre mot de passe"
+                    placeholder={t('auth.passwordPlaceholder')}
                     placeholderTextColor={colors.muted}
                     style={[styles.passwordInput, { color: colors.text }]}
                   />
-                  <Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'} onPress={() => setShowPassword(!showPassword)} style={({ pressed }) => [styles.eye, pressed && styles.pressed]}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={showPassword ? t('auth.hidePassword') : t('auth.showPassword')} onPress={() => setShowPassword(!showPassword)} style={({ pressed }) => [styles.eye, pressed && styles.pressed]}>
                     {showPassword ? <EyeOff size={22} color={colors.action} strokeWidth={controls.iconStroke} /> : <Eye size={22} color={colors.action} strokeWidth={controls.iconStroke} />}
                   </Pressable>
                 </View>
-                {screen === 'register' && <Text style={[styles.hint, body]}>8 caractères minimum.</Text>}
+                {screen === 'register' && <Text style={[styles.hint, body]}>{t('auth.passwordMinHint')}</Text>}
               </View>
+              {screen === 'register' && (
+                <View style={styles.field}>
+                  <Text style={[styles.label, heading]}>{t('auth.preferredLanguage')}</Text>
+                  <View style={styles.registerLanguageRow}>
+                    <LanguageToggle disabled={busy} />
+                  </View>
+                  <Text style={[styles.hint, body]}>{t('auth.preferredLanguageHint')}</Text>
+                </View>
+              )}
               {notice ? <Text accessibilityLiveRegion="polite" style={[styles.hint, { color: colors.action }]}>{notice}</Text> : null}
               {error ? <Text accessibilityRole="alert" style={[styles.error, { color: colors.text }]}>{error}</Text> : null}
-              {button(screen === 'register' ? 'Créer mon compte' : 'Se connecter', submit)}
+              {button(screen === 'register' ? t('auth.signUpButton') : t('auth.signInButton'), submit)}
               {screen === 'login'
-                ? link('Créer un compte', () => go('register'))
-                : link('Déjà inscrit ? Se connecter', () => go('login'))}
-              {screen === 'login' && link('Mot de passe oublié ?', () => go('forgot'))}
+                ? link(t('auth.createAccountLink'), () => go('register'))
+                : link(t('auth.alreadyRegisteredLink'), () => go('login'))}
+              {screen === 'login' && link(t('auth.forgotPasswordLink'), () => go('forgot'))}
             </View>
           ) : screen === 'onboarding' ? (
             <View style={styles.onboarding}>
               <View style={styles.stepHeader}>
-                <Pressable accessibilityRole="button" accessibilityLabel={step === 0 ? (profileCompleted ? 'Retour à l’accueil' : 'Se déconnecter') : 'Étape précédente'} disabled={busy} onPress={() => step === 0 ? (profileCompleted ? go('home') : signOut()) : setStep(step - 1)} style={styles.back}>
+                <Pressable accessibilityRole="button" accessibilityLabel={step === 0 ? (profileCompleted ? t('auth.onboarding.backToHome') : t('auth.signOut')) : t('auth.onboarding.previousStep')} disabled={busy} onPress={() => step === 0 ? (profileCompleted ? go('home') : signOut()) : setStep(step - 1)} style={styles.back}>
                   <ArrowLeft size={24} color={colors.text} />
                 </Pressable>
-                <Text style={[styles.stepLabel, { color: colors.action }]}>ÉTAPE {step + 1} SUR 5</Text>
+                <Text style={[styles.stepLabel, { color: colors.action }]}>{t('auth.onboarding.stepOf', { step: step + 1 })}</Text>
               </View>
               <View style={styles.progressRow}>
                 {[0, 1, 2, 3, 4].map(index => <View key={index} style={[styles.progress, { backgroundColor: index <= step ? colors.action : colors.border }]} />)}
               </View>
               {step === 0 && (
                 <>
-                  <Text style={[styles.title, heading]}>Faisons connaissance</Text>
-                  <Text style={[styles.intro, body]}>Quelques informations pour mieux vous connaître. Elles sont facultatives.</Text>
-                  <Text style={[styles.label, heading]}>Photo de profil</Text>
+                  <Text style={[styles.title, heading]}>{t('auth.onboarding.step1Title')}</Text>
+                  <Text style={[styles.intro, body]}>{t('auth.onboarding.step1Intro')}</Text>
+                  <Text style={[styles.label, heading]}>{t('auth.onboarding.profilePhoto')}</Text>
                   <View style={styles.photoRow}>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={profilePhoto ? 'Modifier la photo de profil' : 'Ajouter une photo de profil'}
+                      accessibilityLabel={profilePhoto ? t('auth.onboarding.editPhoto') : t('auth.onboarding.addPhoto')}
                       onPress={selectProfilePhoto}
                       style={[styles.photo, { backgroundColor: colors.surface, borderColor: colors.border }]}
                     >
@@ -700,12 +715,12 @@ export function AuthFlow({ colors }: Props) {
                       </View>
                     </Pressable>
                     <View style={styles.photoDetails}>
-                      {link(profilePhoto ? 'Modifier la photo' : 'Ajouter une photo', selectProfilePhoto)}
-                      {profilePhoto && link('Supprimer la photo', () => setProfilePhoto(null))}
+                      {link(profilePhoto ? t('auth.onboarding.editPhoto') : t('auth.onboarding.addPhoto'), selectProfilePhoto)}
+                      {profilePhoto && link(t('auth.onboarding.removePhoto'), () => setProfilePhoto(null))}
                     </View>
                   </View>
                   <PhoneInput
-                    label="Téléphone"
+                    label={t('auth.onboarding.phone')}
                     value={nationalPhone}
                     selectedCountry={selectedCountry}
                     selectedDialCode={selectedCountry.dialCode}
@@ -715,10 +730,10 @@ export function AuthFlow({ colors }: Props) {
                     colors={colors}
                   />
                   <View style={styles.field}>
-                    <Text style={[styles.label, heading]}>Pays</Text>
+                    <Text style={[styles.label, heading]}>{t('auth.onboarding.country')}</Text>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`Pays sélectionné : ${country || 'Aucun'}. Appuyez pour choisir.`}
+                      accessibilityLabel={`${t('auth.onboarding.country')} : ${country || ''}`}
                       disabled={busy}
                       onPress={() => setCountryPickerVisible(true)}
                       style={[
@@ -735,21 +750,21 @@ export function AuthFlow({ colors }: Props) {
                           style={[styles.dropdownValue, { color: country ? colors.text : colors.muted }]}
                           numberOfLines={1}
                         >
-                          {country || 'Choisir votre pays (ex. Cameroun)'}
+                          {country || t('auth.onboarding.countryPlaceholder')}
                         </Text>
                       </View>
                       <ChevronDown size={18} color={colors.muted} strokeWidth={1.5} />
                     </Pressable>
                   </View>
-                  {field('Ville', city, setCity, { placeholder: 'Ex. Bafoussam, Douala, Yaoundé…' })}
+                  {field(t('auth.onboarding.city'), city, setCity, { placeholder: t('auth.onboarding.cityPlaceholder') })}
                   <View style={styles.field}>
-                    <Text style={[styles.label, heading, noChurch && styles.disabledText]}>Église ou assemblée</Text>
+                    <Text style={[styles.label, heading, noChurch && styles.disabledText]}>{t('auth.onboarding.church')}</Text>
                     <TextInput
-                      accessibilityLabel="Église ou assemblée"
+                      accessibilityLabel={t('auth.onboarding.church')}
                       editable={!busy && !noChurch}
                       value={church}
                       onChangeText={handleChurchChange}
-                      placeholder={noChurch ? 'Non applicable' : 'Votre église'}
+                      placeholder={noChurch ? t('auth.onboarding.notApplicable') : t('auth.onboarding.churchPlaceholder')}
                       placeholderTextColor={colors.muted}
                       underlineColorAndroid="transparent"
                       style={[
@@ -760,7 +775,7 @@ export function AuthFlow({ colors }: Props) {
                     />
                   </View>
                   {choice(
-                    'Je n’appartiens à aucune église',
+                    t('auth.onboarding.noChurch'),
                     noChurch && !hasChurch,
                     handleNoChurchToggle,
                     undefined,
@@ -779,8 +794,8 @@ export function AuthFlow({ colors }: Props) {
               )}
               {step === 1 && (
                 <>
-                  <Text style={[styles.title, heading]}>Vos centres d’intérêt</Text>
-                  <Text style={[styles.intro, body]}>Choisissez les sujets qui vous inspirent. Cette étape est facultative.</Text>
+                  <Text style={[styles.title, heading]}>{t('auth.onboarding.step2Title')}</Text>
+                  <Text style={[styles.intro, body]}>{t('auth.onboarding.step2Intro')}</Text>
                   <View style={styles.chips}>
                     {topics.map(topic => <Pressable key={topic} accessibilityRole="checkbox" accessibilityState={{ checked: interests.includes(topic) }} onPress={() => toggle(topic, interests, setInterests)} style={[styles.chip, { backgroundColor: interests.includes(topic) ? colors.action : colors.surface, borderColor: colors.border }]}><Text style={[styles.chipText, { color: interests.includes(topic) ? colors.onAction : colors.text }]}>{topic}</Text></Pressable>)}
                   </View>
@@ -788,37 +803,37 @@ export function AuthFlow({ colors }: Props) {
               )}
               {step === 2 && (
                 <>
-                  <Text style={[styles.title, heading]}>Votre historique</Text>
-                  <Text style={[styles.intro, body]}>Choisissez la période à afficher. La recherche couvre toutes les publications.</Text>
+                  <Text style={[styles.title, heading]}>{t('auth.onboarding.step3Title')}</Text>
+                  <Text style={[styles.intro, body]}>{t('auth.onboarding.step3Intro')}</Text>
                   {periods.map(item => choice(item, period === item, () => setPeriod(item), undefined, 'radio'))}
                 </>
               )}
               {step === 3 && (
                 <>
-                  <Text style={[styles.title, heading]}>Découvrez les communautés</Text>
-                  <Text style={[styles.intro, body]}>Demandez à rejoindre une communauté : chaque adhésion est validée par un responsable.</Text>
+                  <Text style={[styles.title, heading]}>{t('auth.onboarding.step4Title')}</Text>
+                  <Text style={[styles.intro, body]}>{t('auth.onboarding.step4Intro')}</Text>
                   {groupsLoading ? (
                     <ActivityIndicator color={colors.action} style={{ marginVertical: 16 }} />
                   ) : availableGroups.length ? (
                     availableGroups.map(group => choice(group.name, selectedGroups.includes(group.id), () => toggle(group.id, selectedGroups, setSelectedGroups), group.description))
                   ) : (
-                    <Text style={[styles.hint, body]}>Aucune communauté n’est encore ouverte pour le moment. Vous pourrez en rejoindre depuis l’onglet Groupes.</Text>
+                    <Text style={[styles.hint, body]}>{t('auth.onboarding.noCommunities')}</Text>
                   )}
                 </>
               )}
               {step === 4 && (
                 <>
-                  <Text style={[styles.title, heading]}>Restez informé</Text>
-                  <Text style={[styles.intro, body]}>Encore une étape ! Choisissez vos notifications, modifiables plus tard.</Text>
+                  <Text style={[styles.title, heading]}>{t('auth.onboarding.step5Title')}</Text>
+                  <Text style={[styles.intro, body]}>{t('auth.onboarding.step5Intro')}</Text>
                   <View style={[styles.switchRow, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                    <View style={styles.choiceText}><Text style={[styles.choiceTitle, heading]}>Nouveaux Breakfasts</Text><Text style={[styles.choiceDescription, body]}>À chaque nouvelle publication.</Text></View>
-                    <Switch accessibilityLabel="Notifications des nouveaux Breakfasts" value={breakfastNotifications} onValueChange={setBreakfastNotifications} trackColor={{ true: colors.action }} />
+                    <View style={styles.choiceText}><Text style={[styles.choiceTitle, heading]}>{t('auth.onboarding.newBreakfasts')}</Text><Text style={[styles.choiceDescription, body]}>{t('auth.onboarding.newBreakfastsDesc')}</Text></View>
+                    <Switch accessibilityLabel={t('auth.onboarding.newBreakfasts')} value={breakfastNotifications} onValueChange={setBreakfastNotifications} trackColor={{ true: colors.action }} />
                   </View>
                   <View style={[styles.switchRow, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                    <View style={styles.choiceText}><Text style={[styles.choiceTitle, heading]}>Messages des communautés</Text><Text style={[styles.choiceDescription, body]}>Vous pourrez les régler par communauté.</Text></View>
-                    <Switch accessibilityLabel="Notifications des communautés" value={communityNotifications} onValueChange={setCommunityNotifications} trackColor={{ true: colors.action }} />
+                    <View style={styles.choiceText}><Text style={[styles.choiceTitle, heading]}>{t('auth.onboarding.communityMessages')}</Text><Text style={[styles.choiceDescription, body]}>{t('auth.onboarding.communityMessagesDesc')}</Text></View>
+                    <Switch accessibilityLabel={t('auth.onboarding.communityMessages')} value={communityNotifications} onValueChange={setCommunityNotifications} trackColor={{ true: colors.action }} />
                   </View>
-                  <Text style={[styles.hint, body]}>L’autorisation du téléphone sera demandée lorsque les notifications seront activées dans l’application.</Text>
+                  <Text style={[styles.hint, body]}>{t('auth.onboarding.permissionHint')}</Text>
                 </>
               )}
             </View>
@@ -827,8 +842,8 @@ export function AuthFlow({ colors }: Props) {
         {screen === 'onboarding' && (
           <View style={[styles.stepActions, { backgroundColor: colors.background }]} >
             {error ? <Text accessibilityRole="alert" style={[styles.error, heading]}>{error}</Text> : null}
-            {button(step === 4 ? 'Terminer' : 'Continuer', next, true)}
-            {(step === 0 || step === 1 || step === 3) && link('Passer cette étape', next)}
+            {button(step === 4 ? t('common.finish') : t('common.continue'), next, true)}
+            {(step === 0 || step === 1 || step === 3) && link(t('common.skipStep'), next)}
           </View>
         )}
       </KeyboardAvoidingContainer>
@@ -841,7 +856,9 @@ const styles = StyleSheet.create({
   content: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 24, paddingBottom: 32 },
   onboardingContent: { paddingTop: 8, paddingBottom: 8 },
   auth: { flex: 1, width: '100%', maxWidth: 480, alignSelf: 'center', justifyContent: 'center' },
-  topLogoRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 },
+  topLogoRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, gap: 8 },
+  topControls: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  registerLanguageRow: { alignItems: 'flex-start', marginBottom: 6 },
   themeToggleBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24 },
   logoBacking: { flexShrink: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#F7F5F0', borderRadius: 12, padding: 8, marginBottom: 8 },
   logo: { width: 225, height: 44, flexShrink: 1 }, back: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', marginLeft: -12, marginBottom: 8 },

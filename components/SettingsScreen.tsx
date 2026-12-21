@@ -48,7 +48,9 @@ import { AppHeader } from './AppHeader';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import type { PushRegistrationState } from '../lib/breakfast-push-state';
 import { useTheme } from '../lib/ThemeContext';
+import { useLanguage } from '../lib/LanguageContext';
 import { FiligraneWatermark } from './FiligraneWatermark';
+import { LanguageToggle } from './LanguageToggle';
 
 export type SettingsScreenProps = {
   name: string;
@@ -116,6 +118,7 @@ export function SettingsScreen({
   unreadNotifCount,
 }: SettingsScreenProps) {
   const { isDark, colors: c, toggleTheme, mode, setMode } = useTheme();
+  const { t, locale } = useLanguage();
   const s = useMemo(() => createSettingsStyles(c, isDark), [c, isDark]);
   const { width, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -171,12 +174,12 @@ export function SettingsScreen({
 
   const handleSignOutConfirm = () => {
     Alert.alert(
-      'Déconnexion',
-      'Êtes-vous sûr de vouloir vous déconnecter de votre compte Koinonia ?',
+      t('settings.signOutConfirmTitle'),
+      t('settings.signOutConfirmBody'),
       [
-        { text: 'Annuler', style: 'cancel' },
+        { text: t('common.cancel'), style: 'cancel' },
         {
-          text: 'Se déconnecter',
+          text: t('settings.signOut'),
           style: 'destructive',
           onPress: onSignOut,
         },
@@ -189,10 +192,10 @@ export function SettingsScreen({
       <FiligraneWatermark opacity={0.15} />
       {/* Top Header Bar unifié */}
       <AppHeader
-        title="Réglages"
-        subtitle="Profil & préférences"
+        title={t('settings.title')}
+        subtitle={t('settings.preferencesSection')}
         onBack={onBack}
-        backAccessibilityLabel="Retour à l'accueil"
+        backAccessibilityLabel={t('common.back')}
         onOpenNotifications={onOpenNotifications}
         unreadNotifCount={unreadNotifCount}
         style={{ paddingHorizontal: gutter }}
@@ -272,12 +275,12 @@ export function SettingsScreen({
               {!emailVerified && (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Vérifier mon adresse e-mail"
+                  accessibilityLabel={t('auth.verifyButton')}
                   disabled={busy}
                   onPress={onVerifyEmail}
                   style={({ pressed }) => [s.verifyEmailBtn, pressed && s.pressed]}
                 >
-                  <Text style={s.verifyEmailBtnText}>Vérifier</Text>
+                  <Text style={s.verifyEmailBtnText}>{t('auth.verifyButton')}</Text>
                 </Pressable>
               )}
             </View>
@@ -285,12 +288,12 @@ export function SettingsScreen({
             {/* Edit Profile Action */}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Modifier mon profil et mes coordonnées"
+              accessibilityLabel={t('settings.editProfile')}
               disabled={busy}
               onPress={onEditProfile}
               style={({ pressed }) => [s.editProfileBannerBtn, pressed && s.pressed]}
             >
-              <Text style={s.editProfileBannerBtnText}>Modifier mon profil & mes infos</Text>
+              <Text style={s.editProfileBannerBtnText}>{t('settings.editProfile')}</Text>
               <ChevronRight size={16} color="white" strokeWidth={2} />
             </Pressable>
           </LinearGradient>
@@ -298,7 +301,7 @@ export function SettingsScreen({
 
         {/* SECTION 1: INFORMATIONS PERSONNELLES & ÉGLISE */}
         <View style={s.sectionBlock}>
-          <Text style={s.sectionHeader}>Informations personnelles</Text>
+          <Text style={s.sectionHeader}>{t('settings.accountSection')}</Text>
           <View style={[s.sectionCard, s.cardShadow]}>
             {/* Phone Row */}
             {phone ? (
@@ -307,7 +310,7 @@ export function SettingsScreen({
                   <Phone size={18} color={c.action} strokeWidth={1.5} />
                 </View>
                 <View style={s.rowContent}>
-                  <Text style={s.rowLabel}>Téléphone</Text>
+                  <Text style={s.rowLabel}>{t('auth.onboarding.phone')}</Text>
                   <Text numberOfLines={1} ellipsizeMode="tail" style={s.rowValue}>{phone}</Text>
                 </View>
               </View>
@@ -321,9 +324,9 @@ export function SettingsScreen({
                 <Globe size={18} color={c.action} strokeWidth={1.5} />
               </View>
               <View style={s.rowContent}>
-                <Text style={s.rowLabel}>Église ou assemblée</Text>
+                <Text style={s.rowLabel}>{t('auth.onboarding.church')}</Text>
                 <Text numberOfLines={1} ellipsizeMode="tail" style={s.rowValue}>
-                  {noChurch ? 'Aucune assemblée spécifique' : (church || 'Non renseignée')}
+                  {noChurch ? t('auth.onboarding.notApplicable') : (church || '—')}
                 </Text>
               </View>
             </View>
@@ -336,7 +339,7 @@ export function SettingsScreen({
                 <Calendar size={18} color={c.action} strokeWidth={1.5} />
               </View>
               <View style={s.rowContent}>
-                <Text style={s.rowLabel}>Historique des Breakfasts</Text>
+                <Text style={s.rowLabel}>{t('auth.onboarding.step3Title')}</Text>
                 <Text style={s.rowValue}>{period}</Text>
               </View>
             </View>
@@ -345,7 +348,7 @@ export function SettingsScreen({
 
         {/* SECTION 2: NOTIFICATIONS & ALERTES */}
         <View style={s.sectionBlock}>
-          <Text style={s.sectionHeader}>Notifications & Rappels</Text>
+          <Text style={s.sectionHeader}>{t('settings.notificationsSection')}</Text>
           <View style={[s.sectionCard, s.cardShadow]}>
             {/* Breakfasts daily meditation toggle */}
             <View style={s.toggleRow}>
@@ -353,13 +356,13 @@ export function SettingsScreen({
                 <Sparkles size={18} color={c.action} strokeWidth={1.5} />
               </View>
               <View style={s.rowContent}>
-                <Text style={s.rowTitle}>Breakfast quotidien</Text>
+                <Text style={s.rowTitle}>{t('settings.breakfastNotifs')}</Text>
                 <Text style={s.rowSubtitle}>
-                  Annonce sonore dès qu’un nouveau Breakfast est disponible
+                  {t('settings.breakfastNotifsDesc')}
                 </Text>
               </View>
               <Switch
-                accessibilityLabel="Notifications du Breakfast quotidien"
+                accessibilityLabel={t('settings.breakfastNotifs')}
                 value={breakfastNotifs}
                 disabled={busy}
                 onValueChange={onBreakfastNotificationsChange}
@@ -542,7 +545,7 @@ export function SettingsScreen({
 
         {/* SECTION 3: LECTURE & PRÉFÉRENCES SPIRITUELLES */}
         <View style={s.sectionBlock}>
-          <Text style={s.sectionHeader}>Lecture & Bible</Text>
+          <Text style={s.sectionHeader}>{t('settings.bibleVersionLabel')}</Text>
           <View style={[s.sectionCard, s.cardShadow]}>
             {/* Version Bible */}
             <View style={s.cardRow}>
@@ -550,11 +553,11 @@ export function SettingsScreen({
                 <BookOpen size={18} color={c.action} strokeWidth={1.5} />
               </View>
               <View style={s.rowContent}>
-                <Text style={s.rowLabel}>Version biblique active</Text>
+                <Text style={s.rowLabel}>{t('settings.bibleVersionLabel')}</Text>
                 <Text style={s.rowValue}>Louis Segond 1910 (LSG)</Text>
               </View>
               <View style={s.pillBadge}>
-                <Text style={s.pillBadgeText}>Français</Text>
+                <Text style={s.pillBadgeText}>{t('common.french')}</Text>
               </View>
             </View>
 
@@ -567,9 +570,9 @@ export function SettingsScreen({
                   <Type size={18} color={c.action} strokeWidth={1.5} />
                 </View>
                 <View style={s.rowContent}>
-                  <Text style={s.rowTitle}>Taille du texte biblique</Text>
+                  <Text style={s.rowTitle}>{t('settings.bibleFontLabel')}</Text>
                   <Text style={s.rowSubtitle}>
-                    Ajuste la taille d’affichage des versets dans la Bible
+                    {t('bible.fontSizeTitle')}
                   </Text>
                 </View>
                 <View style={s.pillBadge}>
@@ -651,10 +654,27 @@ export function SettingsScreen({
           </View>
         </View>
 
-        {/* SECTION APPARENCE & THÈME */}
+        {/* SECTION LANGUE & APPARENCE */}
         <View style={s.sectionBlock}>
-          <Text style={s.sectionHeader}>Apparence & Thème</Text>
+          <Text style={s.sectionHeader}>{t('settings.preferencesSection')}</Text>
           <View style={[s.sectionCard, s.cardShadow]}>
+            <View style={s.cardRow}>
+              <View style={s.rowIconBox}>
+                <Globe size={18} color={c.action} strokeWidth={1.5} />
+              </View>
+              <View style={s.rowContent}>
+                <Text style={s.rowLabel}>{t('settings.languageLabel')}</Text>
+                <Text style={s.rowValue}>
+                  {locale === 'en' ? t('common.english') : t('common.french')}
+                </Text>
+              </View>
+            </View>
+            <View style={{ paddingHorizontal: 16, paddingBottom: 14, alignItems: 'flex-start' }}>
+              <LanguageToggle />
+            </View>
+
+            <View style={s.cardDivider} />
+
             <View style={s.cardRow}>
               <View style={s.rowIconBox}>
                 {isDark ? (
@@ -664,9 +684,9 @@ export function SettingsScreen({
                 )}
               </View>
               <View style={s.rowContent}>
-                <Text style={s.rowLabel}>Mode d’affichage</Text>
+                <Text style={s.rowLabel}>{t('settings.appearanceLabel')}</Text>
                 <Text style={s.rowValue}>
-                  {mode === 'system' ? 'Système (automatique)' : mode === 'dark' ? 'Mode Nuit (bleu nuit lunaire)' : 'Mode Jour'}
+                  {mode === 'system' ? t('settings.themeSystem') : mode === 'dark' ? t('settings.themeDark') : t('settings.themeLight')}
                 </Text>
               </View>
             </View>
@@ -677,12 +697,12 @@ export function SettingsScreen({
               <View style={{ flexDirection: 'row', backgroundColor: isDark ? c.surfaceRaised : '#EAE6DC', borderRadius: 16, padding: 4, gap: 4 }}>
                 {(['system', 'light', 'dark'] as const).map(m => {
                   const active = mode === m;
-                  const label = m === 'system' ? 'Système' : m === 'light' ? 'Clair' : 'Sombre';
+                  const label = m === 'system' ? t('settings.themeSystem') : m === 'light' ? t('settings.themeLight') : t('settings.themeDark');
                   return (
                     <Pressable
                       key={m}
                       accessibilityRole="button"
-                      accessibilityLabel={`Activer le mode ${label}`}
+                      accessibilityLabel={label}
                       onPress={() => setMode(m)}
                       style={[
                         { flex: 1, paddingVertical: 10, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
@@ -707,12 +727,12 @@ export function SettingsScreen({
 
         {/* SECTION 4: SÉCURITÉ DU COMPTE */}
         <View style={s.sectionBlock}>
-          <Text style={s.sectionHeader}>Sécurité</Text>
+          <Text style={s.sectionHeader}>{t('settings.changePassword')}</Text>
           <View style={[s.sectionCard, s.cardShadow]}>
             {/* Change password button */}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Changer mon mot de passe"
+              accessibilityLabel={t('settings.changePassword')}
               disabled={busy}
               onPress={onChangePassword}
               style={({ pressed }) => [s.actionRow, pressed && s.pressed]}
@@ -721,48 +741,29 @@ export function SettingsScreen({
                 <Lock size={18} color={c.action} strokeWidth={1.5} />
               </View>
               <View style={s.rowContent}>
-                <Text style={s.actionRowTitle}>Changer le mot de passe</Text>
+                <Text style={s.actionRowTitle}>{t('settings.changePassword')}</Text>
                 <Text style={s.actionRowSubtitle}>
-                  Sécurisez l'accès à votre compte Koinonia
+                  {t('auth.changePasswordIntro')}
                 </Text>
               </View>
               <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />
             </Pressable>
-
-            <View style={s.cardDivider} />
-
-            {/* Privacy note */}
-            <View style={s.cardRow}>
-              <View style={s.rowIconBox}>
-                <Shield size={18} color={c.action} strokeWidth={1.5} />
-              </View>
-              <View style={s.rowContent}>
-                <Text style={s.rowLabel}>Confidentialité</Text>
-                <Text style={s.privacyNotice}>
-                  Vos données de profil, requêtes et notes personnelles sont chiffrées et protégées.
-                </Text>
-              </View>
-            </View>
           </View>
         </View>
 
         {/* SECTION 5: À PROPOS & MISSION */}
         <View style={s.sectionBlock}>
-          <Text style={s.sectionHeader}>À propos</Text>
+          <Text style={s.sectionHeader}>{t('settings.aboutSection')}</Text>
           <View style={[s.sectionCard, s.cardShadow]}>
             <View style={s.aboutRow}>
               <View style={s.appEmblem}>
                 <Sparkles size={20} color={c.action} strokeWidth={1.5} />
               </View>
               <View style={s.rowContent}>
-                <Text style={s.appName}>Koinonia</Text>
-                <Text style={s.appVersion}>Version 1.0.0 · Bêta</Text>
+                <Text style={s.appName}>{t('common.appName')}</Text>
+                <Text style={s.appVersion}>{t('settings.versionLabel')} 1.0.0 · {t('common.beta')}</Text>
               </View>
             </View>
-
-            <Text style={s.missionText}>
-              Koinonia est un espace spirituel conçu pour nourrir votre intimité quotidienne avec Dieu et vivre la communion fraternelle au travers des Breakfasts, de la Sainte Bible et des communautés de prière.
-            </Text>
           </View>
         </View>
 
@@ -791,7 +792,7 @@ export function SettingsScreen({
           >
             <LogOut size={20} color="white" strokeWidth={1.8} style={s.signOutIcon} />
             <Text style={s.signOutButtonText}>
-              {busy ? 'Déconnexion en cours…' : 'Se déconnecter'}
+              {busy ? t('common.loading') : t('settings.signOut')}
             </Text>
           </Pressable>
           <Text style={s.signOutSubnote}>

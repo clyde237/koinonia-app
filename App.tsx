@@ -19,9 +19,11 @@ import {
   View,
 } from 'react-native';
 import { ThemeProvider, useTheme } from './lib/ThemeContext';
+import { LanguageProvider, useLanguage } from './lib/LanguageContext';
 
 function MainApp() {
   const { isDark, colors } = useTheme();
+  const { t } = useLanguage();
   const { width } = useWindowDimensions();
   const [screen, setScreen] = useState<'splash' | 'transition' | 'login'>('splash');
   const [reduced, setReduced] = useState(true);
@@ -68,7 +70,7 @@ function MainApp() {
               accessibilityLabel="Koinonia"
             />
           </View>
-          <Text style={[styles.tagline, { color: '#2A364E' }]}>Communion avec le Saint-Esprit</Text>
+          <Text style={[styles.tagline, { color: '#2A364E' }]}>{t('splash.tagline')}</Text>
         </Animated.View>
       )}
       {screen !== 'splash' && (
@@ -111,7 +113,9 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <MainApp />
+        <LanguageProvider>
+          <MainApp />
+        </LanguageProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );
