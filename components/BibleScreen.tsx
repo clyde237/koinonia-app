@@ -33,6 +33,8 @@ import {
 } from 'lucide-react-native';
 import {
   BIBLE_BOOKS,
+  BIBLE_VERSIONS,
+  DEFAULT_BIBLE_VERSION,
   adjacentChapter,
   formatBibleReference,
   getBibleBook,
@@ -41,6 +43,7 @@ import {
   type BibleBook,
   type BiblePassage,
   type BibleVerse,
+  type BibleVersionId,
   type Testament,
 } from '../data/bible';
 import { DEFAULT_BIBLE_PASSAGE, loadBibleHighlights, loadBiblePosition, saveBibleHighlights, saveBiblePosition } from '../lib/bible-library';
@@ -72,6 +75,8 @@ type Props = {
   initialPassage?: BiblePassage;
   navHeight?: number;
   fontSizeMode?: FontSizeMode;
+  version?: BibleVersionId;
+  onChangeVersion?: (version: BibleVersionId) => void;
   onDetailOpenChange?: (open: boolean) => void;
 };
 
@@ -92,11 +97,19 @@ export function BibleScreen({
   initialPassage,
   navHeight = 80,
   fontSizeMode = 'medium',
+  version,
+  onChangeVersion,
   onDetailOpenChange,
 }: Props) {
   const { isDark, colors: c, toggleTheme } = useTheme();
   const { t } = useLanguage();
   const s = useMemo(() => createBibleStyles(c, isDark), [c, isDark]);
+  const [localVersion, setLocalVersion] = useState<BibleVersionId>(DEFAULT_BIBLE_VERSION);
+  const activeVersion: BibleVersionId = version ?? localVersion ?? DEFAULT_BIBLE_VERSION;
+  const handleVersionChange = (next: BibleVersionId) => {
+    setLocalVersion(next);
+    onChangeVersion?.(next);
+  };
   const { width, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 370;
@@ -155,7 +168,7 @@ export function BibleScreen({
     setFailedChapter(undefined);
 
     try {
-      const verses = getChapterVerses(selectedBookId, selectedChapter);
+      const verses = getChapterVerses(selectedBookId, selectedChapter, activeVersion);
       if (!verses || !verses.length) {
         if (active) setFailedChapter(chapterKey);
         return;
@@ -177,7 +190,7 @@ export function BibleScreen({
     }
 
     return () => { active = false; };
-  }, [chapterKey, currentBook, hasPassage, readerId, retry, selectedBookId, selectedChapter]);
+  }, [activeVersion, chapterKey, currentBook, hasPassage, readerId, retry, selectedBookId, selectedChapter]);
 
   const detailOpen = isPickerOpen || isSearchVisible || selectedVerses.length > 0 || (activeTab === 'cantiques' && selectedCantique !== null);
   useEffect(() => {
@@ -405,7 +418,7 @@ export function BibleScreen({
       {/* Top Header unifié */}
       <AppHeader
         title={t('bible.title')}
-        badgeLabel={t('bible.versionLabel')}
+        badgeLabel={BIBLE_VERSIONS[activeVersion].code}
         onBack={onBack ? goBack : undefined}
         backAccessibilityLabel={isSearchVisible ? t('common.back') : t('common.back')}
         searchAction={activeTab === 'bible' ? {
@@ -470,6 +483,7 @@ export function BibleScreen({
           book={currentBook}
           chapter={selectedChapter}
           verses={activeChapter.verses}
+          version={activeVersion}
           inset={Math.max(insets.bottom, 16)}
           onOpen={openPassage}
         />
@@ -485,6 +499,57 @@ export function BibleScreen({
             { paddingHorizontal: gutter, paddingBottom: navHeight + Math.max(insets.bottom, 16) + 72 },
           ]}
         >
+          {/* Version Switcher: LSG 1910 / PDV 2017 */}
+          <View
+            accessibilityRole="radiogroup"
+            accessibilityLabel={t('settings.bibleVersionLabel')}
+            style={{
+              flexDirection: 'row',
+              backgroundColor: isDark ? c.surfaceRaised : '#EAE6DC',
+              borderRadius: 14,
+              padding: 3,
+              gap: 4,
+              marginBottom: 12,
+            }}
+          >
+            {(['lsg', 'pdv'] as const).map(ver => {
+              const selected = activeVersion === ver;
+              const info = BIBLE_VERSIONS[ver];
+              return (
+                <Pressable
+                  key={ver}
+                  accessibilityRole="radio"
+                  accessibilityLabel={info.name}
+                  accessibilityState={{ checked: selected }}
+                  onPress={() => handleVersionChange(ver)}
+                  style={({ pressed }) => [
+                    {
+                      flex: 1,
+                      minHeight: 36,
+                      borderRadius: 11,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      paddingHorizontal: 10,
+                    },
+                    selected && { backgroundColor: c.action },
+                    pressed && s.pressed,
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontFamily: selected ? fonts.bold : fonts.medium,
+                      fontSize: 12,
+                      color: selected ? (isDark ? c.onHeroAction : '#FFFFFF') : c.muted,
+                    }}
+                  >
+                    {info.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
           {/* Passage Selector Bar */}
           <View style={[s.selectorCard, s.cardShadow, fontScale > 1.4 && s.selectorCardStacked]}>
             <Pressable

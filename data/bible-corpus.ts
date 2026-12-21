@@ -1,8 +1,8 @@
-import { BibleVerse, BIBLE_BOOKS, normalizeBibleText } from './bible';
+import { BibleVerse, BIBLE_BOOKS, DEFAULT_BIBLE_VERSION, normalizeBibleText, type BibleVersionId } from './bible';
 
 type ChapterMap = Record<string, BibleVerse[]>;
 
-const LOADERS: Record<string, () => ChapterMap> = {
+const LSG_LOADERS: Record<string, () => ChapterMap> = {
   genese: () => require('./bible-corpus/genese.json'),
   exode: () => require('./bible-corpus/exode.json'),
   levitique: () => require('./bible-corpus/levitique.json'),
@@ -71,17 +71,91 @@ const LOADERS: Record<string, () => ChapterMap> = {
   apocalypse: () => require('./bible-corpus/apocalypse.json'),
 };
 
+const PDV_LOADERS: Record<string, () => ChapterMap> = {
+  genese: () => require('./bible-corpus-pdv/genese.json'),
+  exode: () => require('./bible-corpus-pdv/exode.json'),
+  levitique: () => require('./bible-corpus-pdv/levitique.json'),
+  nombres: () => require('./bible-corpus-pdv/nombres.json'),
+  deuteronome: () => require('./bible-corpus-pdv/deuteronome.json'),
+  josue: () => require('./bible-corpus-pdv/josue.json'),
+  juges: () => require('./bible-corpus-pdv/juges.json'),
+  ruth: () => require('./bible-corpus-pdv/ruth.json'),
+  '1samuel': () => require('./bible-corpus-pdv/1samuel.json'),
+  '2samuel': () => require('./bible-corpus-pdv/2samuel.json'),
+  '1rois': () => require('./bible-corpus-pdv/1rois.json'),
+  '2rois': () => require('./bible-corpus-pdv/2rois.json'),
+  '1chroniques': () => require('./bible-corpus-pdv/1chroniques.json'),
+  '2chroniques': () => require('./bible-corpus-pdv/2chroniques.json'),
+  esdras: () => require('./bible-corpus-pdv/esdras.json'),
+  nehemie: () => require('./bible-corpus-pdv/nehemie.json'),
+  esther: () => require('./bible-corpus-pdv/esther.json'),
+  job: () => require('./bible-corpus-pdv/job.json'),
+  psaumes: () => require('./bible-corpus-pdv/psaumes.json'),
+  proverbes: () => require('./bible-corpus-pdv/proverbes.json'),
+  ecclesiaste: () => require('./bible-corpus-pdv/ecclesiaste.json'),
+  cantique: () => require('./bible-corpus-pdv/cantique.json'),
+  esaie: () => require('./bible-corpus-pdv/esaie.json'),
+  jeremie: () => require('./bible-corpus-pdv/jeremie.json'),
+  lamentations: () => require('./bible-corpus-pdv/lamentations.json'),
+  ezechiel: () => require('./bible-corpus-pdv/ezechiel.json'),
+  daniel: () => require('./bible-corpus-pdv/daniel.json'),
+  osee: () => require('./bible-corpus-pdv/osee.json'),
+  joel: () => require('./bible-corpus-pdv/joel.json'),
+  amos: () => require('./bible-corpus-pdv/amos.json'),
+  abdias: () => require('./bible-corpus-pdv/abdias.json'),
+  jonas: () => require('./bible-corpus-pdv/jonas.json'),
+  michee: () => require('./bible-corpus-pdv/michee.json'),
+  nahum: () => require('./bible-corpus-pdv/nahum.json'),
+  habacuc: () => require('./bible-corpus-pdv/habacuc.json'),
+  sophonie: () => require('./bible-corpus-pdv/sophonie.json'),
+  aggee: () => require('./bible-corpus-pdv/aggee.json'),
+  zacharie: () => require('./bible-corpus-pdv/zacharie.json'),
+  malachie: () => require('./bible-corpus-pdv/malachie.json'),
+  matthieu: () => require('./bible-corpus-pdv/matthieu.json'),
+  marc: () => require('./bible-corpus-pdv/marc.json'),
+  luc: () => require('./bible-corpus-pdv/luc.json'),
+  jean: () => require('./bible-corpus-pdv/jean.json'),
+  actes: () => require('./bible-corpus-pdv/actes.json'),
+  romains: () => require('./bible-corpus-pdv/romains.json'),
+  '1corinthiens': () => require('./bible-corpus-pdv/1corinthiens.json'),
+  '2corinthiens': () => require('./bible-corpus-pdv/2corinthiens.json'),
+  galates: () => require('./bible-corpus-pdv/galates.json'),
+  ephesiens: () => require('./bible-corpus-pdv/ephesiens.json'),
+  philippiens: () => require('./bible-corpus-pdv/philippiens.json'),
+  colossiens: () => require('./bible-corpus-pdv/colossiens.json'),
+  '1thessaloniciens': () => require('./bible-corpus-pdv/1thessaloniciens.json'),
+  '2thessaloniciens': () => require('./bible-corpus-pdv/2thessaloniciens.json'),
+  '1timothee': () => require('./bible-corpus-pdv/1timothee.json'),
+  '2timothee': () => require('./bible-corpus-pdv/2timothee.json'),
+  tite: () => require('./bible-corpus-pdv/tite.json'),
+  philemon: () => require('./bible-corpus-pdv/philemon.json'),
+  hebreux: () => require('./bible-corpus-pdv/hebreux.json'),
+  jacques: () => require('./bible-corpus-pdv/jacques.json'),
+  '1pierre': () => require('./bible-corpus-pdv/1pierre.json'),
+  '2pierre': () => require('./bible-corpus-pdv/2pierre.json'),
+  '1jean': () => require('./bible-corpus-pdv/1jean.json'),
+  '2jean': () => require('./bible-corpus-pdv/2jean.json'),
+  '3jean': () => require('./bible-corpus-pdv/3jean.json'),
+  jude: () => require('./bible-corpus-pdv/jude.json'),
+  apocalypse: () => require('./bible-corpus-pdv/apocalypse.json'),
+};
+
 const cache = new Map<string, ChapterMap>();
 
-export function getBookChapters(bookId: string): ChapterMap | null {
+export function getBookChapters(
+  bookId: string,
+  version: BibleVersionId = DEFAULT_BIBLE_VERSION,
+): ChapterMap | null {
   const normalizedId = bookId.toLowerCase();
-  const cached = cache.get(normalizedId);
+  const cacheKey = `${version}:${normalizedId}`;
+  const cached = cache.get(cacheKey);
   if (cached) return cached;
-  const loader = LOADERS[normalizedId];
+  const loaders = version === 'pdv' ? PDV_LOADERS : LSG_LOADERS;
+  const loader = loaders[normalizedId];
   if (!loader) return null;
   try {
     const data = loader();
-    cache.set(normalizedId, data);
+    cache.set(cacheKey, data);
     return data;
   } catch {
     return null;
@@ -92,8 +166,12 @@ export function getBookChapters(bookId: string): ChapterMap | null {
  * Récupère les versets d'un chapitre donné directement depuis le corpus hors-ligne.
  * Temps d'exécution quasi-instantané (0ms), aucune requête réseau, aucun module natif requis.
  */
-export function getChapterVerses(bookId: string, chapter: number): BibleVerse[] {
-  const chapters = getBookChapters(bookId);
+export function getChapterVerses(
+  bookId: string,
+  chapter: number,
+  version: BibleVersionId = DEFAULT_BIBLE_VERSION,
+): BibleVerse[] {
+  const chapters = getBookChapters(bookId, version);
   if (!chapters) return [];
   const list = chapters[String(chapter)] || [];
   return list;
@@ -111,12 +189,13 @@ export type OfflineSearchHit = BibleVerse & {
  */
 export function searchOfflineBible(
   query: string,
-  options: { testament?: 'AT' | 'NT'; bookId?: string; limit?: number } = {}
+  options: { testament?: 'AT' | 'NT'; bookId?: string; limit?: number; version?: BibleVersionId } = {}
 ): OfflineSearchHit[] {
   const rawTerms = normalizeBibleText(query).split(/\s+/).filter(Boolean);
   if (!rawTerms.length) return [];
 
   const limit = options.limit ?? 30;
+  const version = options.version ?? DEFAULT_BIBLE_VERSION;
   const hits: OfflineSearchHit[] = [];
 
   const booksToSearch = BIBLE_BOOKS.filter(b => {
@@ -126,7 +205,7 @@ export function searchOfflineBible(
   });
 
   for (const book of booksToSearch) {
-    const chapters = getBookChapters(book.id);
+    const chapters = getBookChapters(book.id, version);
     if (!chapters) continue;
 
     for (let c = 1; c <= book.chaptersCount; c++) {

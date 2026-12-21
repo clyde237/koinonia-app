@@ -44,6 +44,7 @@ import {
 } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
 import { FontSizeMode, BIBLE_FONT_SIZES } from './BibleScreen';
+import { BIBLE_VERSIONS, DEFAULT_BIBLE_VERSION, type BibleVersionId } from '../data/bible';
 import { AppHeader } from './AppHeader';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import type { PushRegistrationState } from '../lib/breakfast-push-state';
@@ -76,6 +77,8 @@ export type SettingsScreenProps = {
   navHeight?: number;
   bibleFontSize?: FontSizeMode;
   onChangeBibleFontSize?: (size: FontSizeMode) => void;
+  bibleVersion?: BibleVersionId;
+  onChangeBibleVersion?: (version: BibleVersionId) => void;
   onBack?: () => void;
   onSignOut: () => void;
   onChangePassword: () => void;
@@ -109,6 +112,8 @@ export function SettingsScreen({
   navHeight = 80,
   bibleFontSize = 'medium',
   onChangeBibleFontSize,
+  bibleVersion = DEFAULT_BIBLE_VERSION,
+  onChangeBibleVersion,
   onBack,
   onSignOut,
   onChangePassword,
@@ -554,10 +559,46 @@ export function SettingsScreen({
               </View>
               <View style={s.rowContent}>
                 <Text style={s.rowLabel}>{t('settings.bibleVersionLabel')}</Text>
-                <Text style={s.rowValue}>Louis Segond 1910 (LSG)</Text>
+                <Text style={s.rowValue}>{BIBLE_VERSIONS[bibleVersion].name}</Text>
               </View>
               <View style={s.pillBadge}>
-                <Text style={s.pillBadgeText}>{t('common.french')}</Text>
+                <Text style={s.pillBadgeText}>{BIBLE_VERSIONS[bibleVersion].shortName}</Text>
+              </View>
+            </View>
+
+            <View style={{ paddingHorizontal: 16, paddingBottom: 14 }}>
+              <View
+                accessibilityRole="radiogroup"
+                accessibilityLabel={t('settings.bibleVersionLabel')}
+                style={{ flexDirection: 'row', backgroundColor: isDark ? c.surfaceRaised : '#EAE6DC', borderRadius: 14, padding: 4, gap: 4 }}
+              >
+                {(['lsg', 'pdv'] as const).map(ver => {
+                  const active = bibleVersion === ver;
+                  const info = BIBLE_VERSIONS[ver];
+                  return (
+                    <Pressable
+                      key={ver}
+                      accessibilityRole="radio"
+                      accessibilityLabel={info.name}
+                      accessibilityState={{ checked: active }}
+                      onPress={() => onChangeBibleVersion?.(ver)}
+                      style={[
+                        { flex: 1, paddingVertical: 10, paddingHorizontal: 8, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+                        active && { backgroundColor: c.action },
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          { fontFamily: fonts.medium, fontSize: 12, color: c.muted },
+                          active && { color: isDark ? c.onHeroAction : '#FFFFFF', fontFamily: fonts.heading },
+                        ]}
+                      >
+                        {info.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
             </View>
 

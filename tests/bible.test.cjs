@@ -96,3 +96,25 @@ test('reading position, highlights and font size can be saved and reloaded', asy
   const cleared = await library.loadBibleHighlights('reader-test', 'romains', 8);
   assert.equal(cleared.size, 0);
 });
+
+test('PDV 2017 Bible corpus loads all 66 books cleanly and supports version switching and search', async () => {
+  for (const book of bible.BIBLE_BOOKS) {
+    const firstChapter = getChapterVerses(book.id, 1, 'pdv');
+    assert.ok(firstChapter.length > 0, `Missing PDV 2017 chapter 1 for ${book.name}`);
+    for (const verse of firstChapter) {
+      assert.ok(!/<[^>]+>/.test(verse.text), `Unexpected HTML tag in PDV ${book.id} 1:${verse.number}`);
+    }
+  }
+
+  const lsgGen1 = getChapterVerses('genese', 1, 'lsg');
+  const pdvGen1 = getChapterVerses('genese', 1, 'pdv');
+  assert.equal(lsgGen1[0].text, 'Au commencement, Dieu créa les cieux et la terre.');
+  assert.equal(pdvGen1[0].text, 'Au commencement, Dieu crée le ciel et la terre.');
+
+  const pdvHits = searchOfflineBible('commencement', { version: 'pdv', bookId: 'genese', limit: 5 });
+  assert.ok(pdvHits.some(h => h.bookId === 'genese' && h.chapter === 1 && h.number === 1));
+
+  assert.equal(await library.loadBibleVersion('reader-pdv-default'), 'lsg');
+  await library.saveBibleVersion('reader-pdv-test', 'pdv');
+  assert.equal(await library.loadBibleVersion('reader-pdv-test'), 'pdv');
+});

@@ -44,7 +44,8 @@ import {
   type CommunityItem,
 } from '../lib/communities-api';
 import { DAILY_BIBLE_PASSAGE, type BiblePassage } from '../data/bible';
-import { loadBibleFontSize, saveBibleFontSize } from '../lib/bible-library';
+import { loadBibleFontSize, loadBibleVersion, saveBibleFontSize, saveBibleVersion } from '../lib/bible-library';
+import { DEFAULT_BIBLE_VERSION, type BibleVersionId } from '../data/bible';
 import {
   DailyVerse,
   fetchDailyVerse,
@@ -250,8 +251,10 @@ export function HomeScreen(props: Props) {
   const navWidth = Math.min(width - (compact ? 16 : 2 * gutter), 560);
   const [currentScreen, setCurrentScreen] = useState<'home' | 'breakfasts' | 'groups' | 'library' | 'bible' | 'settings'>('home');
   const [bibleFontSize, setBibleFontSize] = useState<FontSizeMode>('medium');
+  const [bibleVersion, setBibleVersion] = useState<BibleVersionId>(DEFAULT_BIBLE_VERSION);
   const [bibleOpening, setBibleOpening] = useState<{ revision: number; passage?: BiblePassage }>({ revision: 0 });
   const bibleFontEdited = useRef(false);
+  const bibleVersionEdited = useRef(false);
   const [selectedBreakfastId, setSelectedBreakfastId] = useState<string | undefined>(undefined);
   const [watchingBreakfastId, setWatchingBreakfastId] = useState<string | undefined>(undefined);
   const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(undefined);
@@ -621,9 +624,15 @@ export function HomeScreen(props: Props) {
   useEffect(() => {
     let active = true;
     bibleFontEdited.current = false;
+    bibleVersionEdited.current = false;
     loadBibleFontSize(props.readerId).then(size => {
       if (active && !bibleFontEdited.current && size && Object.hasOwn(BIBLE_FONT_SIZES, size)) {
         setBibleFontSize(size as FontSizeMode);
+      }
+    }).catch(() => {});
+    loadBibleVersion(props.readerId).then(version => {
+      if (active && !bibleVersionEdited.current) {
+        setBibleVersion(version);
       }
     }).catch(() => {});
     return () => { active = false; };
@@ -645,6 +654,12 @@ export function HomeScreen(props: Props) {
     saveBibleFontSize(props.readerId, size).catch(() => {
       Alert.alert('Préférence indisponible', 'La taille de lecture n’a pas pu être enregistrée sur cet appareil.');
     });
+  };
+
+  const changeBibleVersion = (version: BibleVersionId) => {
+    bibleVersionEdited.current = true;
+    setBibleVersion(version);
+    saveBibleVersion(props.readerId, version).catch(() => {});
   };
 
   const openBible = (passage?: BiblePassage) => {
@@ -1121,6 +1136,8 @@ export function HomeScreen(props: Props) {
             unreadNotifCount={unreadNotifCount}
             navHeight={navHeight}
             fontSizeMode={bibleFontSize}
+            version={bibleVersion}
+            onChangeVersion={changeBibleVersion}
             onDetailOpenChange={setIsDetailOpen}
           />
         ) : (
@@ -1148,6 +1165,8 @@ export function HomeScreen(props: Props) {
             navHeight={navHeight}
             bibleFontSize={bibleFontSize}
             onChangeBibleFontSize={changeBibleFontSize}
+            bibleVersion={bibleVersion}
+            onChangeBibleVersion={changeBibleVersion}
             onBack={() => setCurrentScreen('home')}
             onSignOut={props.onSignOut}
             onChangePassword={props.onChangePassword}

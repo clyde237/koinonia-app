@@ -280,6 +280,11 @@ test('the verse actions follow the latest selection and stay above the system co
       '../data/bible': {
         DAILY_BIBLE_PASSAGE: passage,
         BIBLE_BOOKS: [book],
+        DEFAULT_BIBLE_VERSION: 'lsg',
+        BIBLE_VERSIONS: {
+          lsg: { id: 'lsg', code: 'LSG 1910', name: 'Louis Segond 1910', shortName: 'LSG' },
+          pdv: { id: 'pdv', code: 'PDV 2017', name: 'Parole de Vie 2017', shortName: 'PDV' },
+        },
         getBibleBook: () => book,
         getChapterVerses: () => verses,
         adjacentChapter: () => undefined,

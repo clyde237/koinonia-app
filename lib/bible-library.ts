@@ -1,4 +1,4 @@
-import { getBibleBook, type BiblePassage } from '../data/bible';
+import { DEFAULT_BIBLE_VERSION, getBibleBook, type BiblePassage, type BibleVersionId } from '../data/bible';
 
 export const DEFAULT_BIBLE_PASSAGE: BiblePassage = { bookId: 'genese', chapter: 1 };
 
@@ -107,4 +107,13 @@ export function loadBibleFontSize(readerId: string): Promise<string | null> {
 
 export function saveBibleFontSize(readerId: string, size: string): Promise<void> {
   return setStoredItem(`bible_${readerId}_font`, size);
+}
+
+export async function loadBibleVersion(readerId: string): Promise<BibleVersionId> {
+  const saved = await getStoredItem(`bible_${readerId}_version`);
+  return saved === 'pdv' ? 'pdv' : DEFAULT_BIBLE_VERSION;
+}
+
+export function saveBibleVersion(readerId: string, version: BibleVersionId): Promise<void> {
+  return setStoredItem(`bible_${readerId}_version`, version);
 }
