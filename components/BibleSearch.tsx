@@ -4,6 +4,7 @@ import { ActivityIndicator, FlatList, Keyboard, Pressable, StyleSheet, Text, Vie
 import { ChevronRight } from 'lucide-react-native';
 import {
   BIBLE_BOOKS,
+  DEFAULT_BIBLE_VERSION,
   formatBibleReference,
   getBibleBook,
   getChapterVerses,
@@ -13,6 +14,7 @@ import {
   type BibleBook,
   type BiblePassage,
   type BibleVerse,
+  type BibleVersionId,
 } from '../data/bible';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
@@ -25,6 +27,7 @@ type Props = {
   book: BibleBook;
   chapter: number;
   verses: BibleVerse[];
+  version?: BibleVersionId;
   inset: number;
   onOpen: (passage: BiblePassage) => void;
 };
@@ -36,7 +39,7 @@ function referenceFor({ bookId, chapter, verse }: BiblePassage) {
   return formatBibleReference(getBibleBook(bookId)!, chapter, verse ? [verse] : []);
 }
 
-export function BibleSearch({ book, chapter, verses, inset, onOpen }: Props) {
+export function BibleSearch({ book, chapter, verses, version = DEFAULT_BIBLE_VERSION, inset, onOpen }: Props) {
   const { isDark, colors: c } = useTheme();
   const { t, locale } = useLanguage();
   const s = useMemo(() => createBibleSearchStyles(c, isDark), [c, isDark]);
@@ -48,7 +51,7 @@ export function BibleSearch({ book, chapter, verses, inset, onOpen }: Props) {
   const input = query.trim();
 
   function loadGlobalPage(text: string): SearchPage {
-    const hits = searchOfflineBible(text, { limit: 50 });
+    const hits = searchOfflineBible(text, { limit: 50, version });
     const items = hits.map(hit => ({
       passage: { bookId: hit.bookId, chapter: hit.chapter, verse: hit.number },
       verse: { number: hit.number, text: hit.text },
@@ -74,7 +77,7 @@ export function BibleSearch({ book, chapter, verses, inset, onOpen }: Props) {
       const passage = parseBibleReference(input);
       if (!passage) return loadGlobalPage(input);
       if (!passage.verse) return { items: [{ passage }], next: null };
-      const passageVerses = getChapterVerses(passage.bookId, passage.chapter);
+      const passageVerses = getChapterVerses(passage.bookId, passage.chapter, version);
       const verse = passageVerses.find(entry => entry.number === passage.verse);
       return { items: verse ? [{ passage, verse }] : [{ passage }], next: null };
     }

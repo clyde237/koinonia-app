@@ -1,5 +1,14 @@
 export type Testament = 'AT' | 'NT';
 
+export type BibleVersionId = 'lsg' | 'pdv';
+
+export const DEFAULT_BIBLE_VERSION: BibleVersionId = 'lsg';
+
+export const BIBLE_VERSIONS: Record<BibleVersionId, { id: BibleVersionId; code: string; name: string; shortName: string }> = {
+  lsg: { id: 'lsg', code: 'LSG 1910', name: 'Louis Segond 1910', shortName: 'LSG' },
+  pdv: { id: 'pdv', code: 'PDV 2017', name: 'Parole de Vie 2017', shortName: 'PDV' },
+};
+
 export type BibleBook = {
   id: string;
   code: string;
