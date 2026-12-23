@@ -301,8 +301,13 @@ test('the verse actions follow the latest selection and stay above the system co
         BIBLE_VERSIONS: {
           lsg: { id: 'lsg', code: 'LSG 1910', name: 'Louis Segond 1910', shortName: 'LSG' },
           pdv: { id: 'pdv', code: 'PDV 2017', name: 'Parole de Vie 2017', shortName: 'PDV' },
+          nkjv: { id: 'nkjv', code: 'NKJV', name: 'New King James Version', shortName: 'NKJV' },
         },
         getBibleBook: () => book,
+        getLocalizedBibleBook: () => book,
+        getLocalizedBibleBooks: () => [book],
+        formatBibleReference: (bookId, chapter, verse) =>
+          verse === undefined ? `${bookId} ${chapter}` : `${bookId} ${chapter}:${verse}`,
         getChapterVerses: () => verses,
         adjacentChapter: () => undefined,
         normalizeBibleText: text => text,

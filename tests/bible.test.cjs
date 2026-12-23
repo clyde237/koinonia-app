@@ -118,3 +118,51 @@ test('PDV 2017 Bible corpus loads all 66 books cleanly and supports version swit
   await library.saveBibleVersion('reader-pdv-test', 'pdv');
   assert.equal(await library.loadBibleVersion('reader-pdv-test'), 'pdv');
 });
+
+test('NKJV English corpus validates all 66 books, 1189 chapters, 31102 verses, localized names, references, and FR/EN switching', async () => {
+  let chapters = 0;
+  let verses = 0;
+  for (const book of bible.BIBLE_BOOKS) {
+    assert.ok(book.nameEn, `Missing English name for ${book.id}`);
+    assert.ok(book.abbrEn, `Missing English abbr for ${book.id}`);
+    for (let c = 1; c <= book.chaptersCount; c++) {
+      const list = getChapterVerses(book.id, c, 'nkjv');
+      assert.ok(list.length > 0, `Missing NKJV verses for ${book.nameEn} ${c}`);
+      assert.equal(list[0].number, 1);
+      for (const item of list) {
+        assert.ok(typeof item.text === 'string' && item.text.trim().length > 0);
+        assert.ok(!/\uFFFD/.test(item.text));
+      }
+      chapters++;
+      verses += list.length;
+    }
+  }
+  assert.equal(chapters, 1189);
+  assert.equal(verses, 31102);
+
+  // Conservation du passage par identifiant lors du basculement FR <-> EN
+  const frJohn15 = getChapterVerses('jean', 15, 'lsg');
+  const enJohn15 = getChapterVerses('jean', 15, 'nkjv');
+  assert.match(frJohn15[4].text, /Je suis le cep/);
+  assert.match(enJohn15[4].text, /I am the vine, you are the branches/i);
+
+  // Noms de livres localisés, parsing d'abréviations anglaises et recherche hors ligne
+  assert.equal(bible.getLocalizedBibleBook('genese', 'en').name, 'Genesis');
+  assert.equal(bible.getLocalizedBibleBook('apocalypse', 'nkjv').name, 'Revelation');
+  assert.deepEqual(bible.parseBibleReference('John 15:4'), { bookId: 'jean', chapter: 15, verse: 4 });
+  assert.deepEqual(bible.parseBibleReference('Psalm 23:1'), { bookId: 'psaumes', chapter: 23, verse: 1 });
+  assert.equal(
+    bible.formatBibleReference(bible.getBibleBook('jean'), 15, [4, 5], 'nkjv'),
+    'John 15:4–5',
+  );
+
+  const hits = searchOfflineBible('vine branches', { version: 'nkjv', bookId: 'jean', limit: 5 });
+  assert.ok(hits.some(h => h.bookId === 'jean' && h.bookName === 'John' && h.chapter === 15 && h.number === 5));
+
+  // Bascule FR -> EN -> FR : préférence française préservée
+  await library.saveBibleVersion('reader-switch', 'pdv');
+  assert.equal(await library.loadPreferredFrenchBibleVersion('reader-switch'), 'pdv');
+  await library.saveBibleVersion('reader-switch', 'nkjv');
+  assert.equal(await library.loadBibleVersion('reader-switch'), 'nkjv');
+  assert.equal(await library.loadPreferredFrenchBibleVersion('reader-switch'), 'pdv');
+});

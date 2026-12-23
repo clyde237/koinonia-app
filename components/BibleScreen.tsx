@@ -39,6 +39,7 @@ import {
   formatBibleReference,
   getBibleBook,
   getChapterVerses,
+  getLocalizedBibleBook,
   normalizeBibleText,
   type BibleBook,
   type BiblePassage,
@@ -102,7 +103,7 @@ export function BibleScreen({
   onDetailOpenChange,
 }: Props) {
   const { isDark, colors: c, toggleTheme } = useTheme();
-  const { t } = useLanguage();
+  const { t, locale } = useLanguage();
   const s = useMemo(() => createBibleStyles(c, isDark), [c, isDark]);
   const [localVersion, setLocalVersion] = useState<BibleVersionId>(DEFAULT_BIBLE_VERSION);
   const activeVersion: BibleVersionId = version ?? localVersion ?? DEFAULT_BIBLE_VERSION;
@@ -142,7 +143,8 @@ export function BibleScreen({
   const savingRef = useRef(false);
   const scrollTarget = useRef<number | undefined>(initialPassage?.verse);
 
-  const currentBook = getBibleBook(passage?.bookId ?? DEFAULT_PASSAGE.bookId)!;
+  const rawCurrentBook = getBibleBook(passage?.bookId ?? DEFAULT_PASSAGE.bookId)!;
+  const currentBook = getLocalizedBibleBook(rawCurrentBook, activeVersion);
   const selectedBookId = currentBook.id;
   const selectedChapter = passage?.chapter ?? DEFAULT_PASSAGE.chapter;
   const chapterKey = `${selectedBookId}:${selectedChapter}`;
@@ -282,8 +284,8 @@ export function BibleScreen({
     const verses = activeChapter?.verses.filter(verse => selectedVerses.includes(verse.number));
     if (!verses?.length) return '';
     const text = verses.map(verse => `${verse.number}. ${verse.text}`).join('\n');
-    const reference = formatBibleReference(currentBook, selectedChapter, verses.map(verse => verse.number));
-    return `« ${text} »\n${reference} (Louis Segond 1910)\nKoinonia`;
+    const reference = formatBibleReference(currentBook, selectedChapter, verses.map(verse => verse.number), activeVersion);
+    return `« ${text} »\n${reference} (${BIBLE_VERSIONS[activeVersion].name})\nKoinonia`;
   };
 
   const showNotice = (text: string) => {
@@ -343,10 +345,18 @@ export function BibleScreen({
 
   const booksInPicker = useMemo(() => {
     const search = normalizeBibleText(pickerSearch).replace(/\s+/g, '');
-    return BIBLE_BOOKS.filter(book => search
-      ? [book.name, book.abbr, book.code].some(label => normalizeBibleText(label).replace(/\s+/g, '').includes(search))
-      : book.testament === pickerTestament);
-  }, [pickerTestament, pickerSearch]);
+    return BIBLE_BOOKS
+      .map(book => ({
+        raw: book,
+        localized: getLocalizedBibleBook(book, activeVersion),
+      }))
+      .filter(({ raw, localized }) => search
+        ? [raw.name, raw.abbr, raw.nameEn, raw.abbrEn, raw.code]
+            .filter((label): label is string => Boolean(label))
+            .some(label => normalizeBibleText(label).replace(/\s+/g, '').includes(search))
+        : raw.testament === pickerTestament)
+      .map(({ localized }) => localized);
+  }, [pickerTestament, pickerSearch, activeVersion]);
 
   const activeFont = BIBLE_FONT_SIZES[fontSizeMode];
 
@@ -512,7 +522,7 @@ export function BibleScreen({
               marginBottom: 12,
             }}
           >
-            {(['lsg', 'pdv'] as const).map(ver => {
+            {(['lsg', 'pdv', 'nkjv'] as const).map(ver => {
               const selected = activeVersion === ver;
               const info = BIBLE_VERSIONS[ver];
               return (
@@ -529,7 +539,7 @@ export function BibleScreen({
                       borderRadius: 11,
                       alignItems: 'center',
                       justifyContent: 'center',
-                      paddingHorizontal: 10,
+                      paddingHorizontal: 8,
                     },
                     selected && { backgroundColor: c.action },
                     pressed && s.pressed,
@@ -543,7 +553,7 @@ export function BibleScreen({
                       color: selected ? (isDark ? c.onHeroAction : '#FFFFFF') : c.muted,
                     }}
                   >
-                    {info.name}
+                    {info.code}
                   </Text>
                 </Pressable>
               );
@@ -604,7 +614,7 @@ export function BibleScreen({
             {/* Chapter Header */}
             <View style={s.chapterHeadingBox}>
               <Text style={s.chapterSubheading}>
-                {currentBook.testament === 'AT' ? 'ANCIEN TESTAMENT' : 'NOUVEAU TESTAMENT'}
+                {(currentBook.testament === 'AT' ? t('bible.oldTestament') : t('bible.newTestament')).toUpperCase()}
               </Text>
               <Text accessibilityRole="header" textBreakStrategy="balanced" style={s.chapterTitle}>
                 {currentBook.name} {selectedChapter}
@@ -775,15 +785,15 @@ export function BibleScreen({
                 </Pressable>
               ) : (
                 <View style={s.modalTitleBox}>
-                  <Text style={s.modalTitle}>Choisir un livre</Text>
-                  <Text style={s.modalSubtitle}>Louis Segond 1910</Text>
+                  <Text style={s.modalTitle}>{t('bible.chooseBook')}</Text>
+                  <Text style={s.modalSubtitle}>{BIBLE_VERSIONS[activeVersion].name}</Text>
                 </View>
               )}
 
               {stepInPicker === 'chapter' && tempBookForChapter && (
                 <View style={s.modalTitleBox}>
-                  <Text style={s.modalTitle}>{tempBookForChapter.name}</Text>
-                  <Text style={s.modalSubtitle}>Sélectionnez un chapitre</Text>
+                  <Text style={s.modalTitle}>{getLocalizedBibleBook(tempBookForChapter, activeVersion).name}</Text>
+                  <Text style={s.modalSubtitle}>{t('bible.chooseChapter')}</Text>
                 </View>
               )}
 
@@ -819,13 +829,13 @@ export function BibleScreen({
                         pickerTestament === 'AT' && s.testamentSwitchBtnTextActive,
                       ]}
                     >
-                      Ancien (39)
+                      {t('bible.oldTestamentShort')}
                     </Text>
                   </Pressable>
 
                   <Pressable
                     accessibilityRole="tab"
-                    accessibilityLabel="Nouveau Testament, 27 livres"
+                    accessibilityLabel={t('bible.newTestament')}
                     accessibilityState={{ selected: pickerTestament === 'NT' }}
                     onPress={() => { setPickerSearch(''); setPickerTestament('NT'); }}
                     style={[
@@ -840,7 +850,7 @@ export function BibleScreen({
                         pickerTestament === 'NT' && s.testamentSwitchBtnTextActive,
                       ]}
                     >
-                      Nouveau (27)
+                      {t('bible.newTestamentShort')}
                     </Text>
                   </Pressable>
                 </View>
@@ -851,8 +861,8 @@ export function BibleScreen({
                   <TextInput
                     value={pickerSearch}
                     onChangeText={setPickerSearch}
-                    accessibilityLabel="Rechercher un livre"
-                    placeholder="Rechercher un livre"
+                    accessibilityLabel={t('bible.searchBookPlaceholder')}
+                    placeholder={t('bible.searchBookPlaceholder')}
                     placeholderTextColor={c.muted}
                     style={s.pickerSearchInput}
                     autoCapitalize="none"

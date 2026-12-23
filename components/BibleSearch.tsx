@@ -6,8 +6,7 @@ import {
   BIBLE_BOOKS,
   DEFAULT_BIBLE_VERSION,
   formatBibleReference,
-  getBibleBook,
-  getChapterVerses,
+  getLocalizedBibleBook,
   normalizeBibleText,
   parseBibleReference,
   searchOfflineBible,
@@ -16,6 +15,7 @@ import {
   type BibleVerse,
   type BibleVersionId,
 } from '../data/bible';
+import { getChapterVerses } from '../data/bible-corpus';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 import { useLanguage } from '../lib/LanguageContext';
@@ -35,8 +35,8 @@ type Props = {
 type Result = { passage: BiblePassage; verse?: BibleVerse };
 type SearchPage = { items: Result[]; next: number | null; error?: string };
 
-function referenceFor({ bookId, chapter, verse }: BiblePassage) {
-  return formatBibleReference(getBibleBook(bookId)!, chapter, verse ? [verse] : []);
+function referenceFor({ bookId, chapter, verse }: BiblePassage, version: BibleVersionId) {
+  return formatBibleReference(getLocalizedBibleBook(bookId, version), chapter, verse ? [verse] : [], version);
 }
 
 export function BibleSearch({ book, chapter, verses, version = DEFAULT_BIBLE_VERSION, inset, onOpen }: Props) {
@@ -95,11 +95,13 @@ export function BibleSearch({ book, chapter, verses, version = DEFAULT_BIBLE_VER
       clearTimeout(delay);
       request.current++;
     };
-  }, [input, scope, book, chapter, verses]);
+  }, [input, scope, book, chapter, verses, version]);
 
   const emptyText = !input
     ? t('bible.searchMinChars')
     : page?.error ?? t('bible.searchEmpty');
+
+  const localizedCurrentBook = getLocalizedBibleBook(book, version);
 
   return (
     <KeyboardAvoidingContainer style={s.root}>
@@ -107,7 +109,7 @@ export function BibleSearch({ book, chapter, verses, version = DEFAULT_BIBLE_VER
         <SearchBar
           value={query}
           onChangeText={setQuery}
-          placeholder={scope === 'bible' ? t('bible.searchPlaceholder') : `${book.name} ${chapter}`}
+          placeholder={scope === 'bible' ? t('bible.searchPlaceholder') : `${localizedCurrentBook.name} ${chapter}`}
           autoFocus
         />
         <View style={s.scopes} accessibilityRole="tablist">
@@ -144,7 +146,7 @@ export function BibleSearch({ book, chapter, verses, version = DEFAULT_BIBLE_VER
             style={({ pressed }) => [s.row, pressed && s.pressed]}
           >
             <View style={s.rowBody}>
-              <Text style={s.reference}>{referenceFor(item.passage)}</Text>
+              <Text style={s.reference}>{referenceFor(item.passage, version)}</Text>
               {item.verse && <Text numberOfLines={2} style={s.snippet}>{item.verse.text}</Text>}
             </View>
             <ChevronRight size={18} color={c.muted} />

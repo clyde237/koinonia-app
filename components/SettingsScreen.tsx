@@ -572,7 +572,7 @@ export function SettingsScreen({
                 accessibilityLabel={t('settings.bibleVersionLabel')}
                 style={{ flexDirection: 'row', backgroundColor: isDark ? c.surfaceRaised : '#EAE6DC', borderRadius: 14, padding: 4, gap: 4 }}
               >
-                {(['lsg', 'pdv'] as const).map(ver => {
+                {(['lsg', 'pdv', 'nkjv'] as const).map(ver => {
                   const active = bibleVersion === ver;
                   const info = BIBLE_VERSIONS[ver];
                   return (
@@ -583,7 +583,7 @@ export function SettingsScreen({
                       accessibilityState={{ checked: active }}
                       onPress={() => onChangeBibleVersion?.(ver)}
                       style={[
-                        { flex: 1, paddingVertical: 10, paddingHorizontal: 8, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+                        { flex: 1, paddingVertical: 10, paddingHorizontal: 6, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
                         active && { backgroundColor: c.action },
                       ]}
                     >
@@ -594,7 +594,7 @@ export function SettingsScreen({
                           active && { color: isDark ? c.onHeroAction : '#FFFFFF', fontFamily: fonts.heading },
                         ]}
                       >
-                        {info.name}
+                        {info.code}
                       </Text>
                     </Pressable>
                   );

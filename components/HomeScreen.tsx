@@ -44,7 +44,13 @@ import {
   type CommunityItem,
 } from '../lib/communities-api';
 import { DAILY_BIBLE_PASSAGE, type BiblePassage } from '../data/bible';
-import { loadBibleFontSize, loadBibleVersion, saveBibleFontSize, saveBibleVersion } from '../lib/bible-library';
+import {
+  loadBibleFontSize,
+  loadBibleVersion,
+  loadPreferredFrenchBibleVersion,
+  saveBibleFontSize,
+  saveBibleVersion,
+} from '../lib/bible-library';
 import { DEFAULT_BIBLE_VERSION, type BibleVersionId } from '../data/bible';
 import {
   DailyVerse,
@@ -252,10 +258,11 @@ export function HomeScreen(props: Props) {
   const navWidth = Math.min(width - (compact ? 16 : 2 * gutter), 560);
   const [currentScreen, setCurrentScreen] = useState<'home' | 'breakfasts' | 'groups' | 'library' | 'bible' | 'settings'>('home');
   const [bibleFontSize, setBibleFontSize] = useState<FontSizeMode>('medium');
-  const [bibleVersion, setBibleVersion] = useState<BibleVersionId>(DEFAULT_BIBLE_VERSION);
+  const [bibleVersion, setBibleVersion] = useState<BibleVersionId>(() => (locale === 'en' ? 'nkjv' : DEFAULT_BIBLE_VERSION));
   const [bibleOpening, setBibleOpening] = useState<{ revision: number; passage?: BiblePassage }>({ revision: 0 });
   const bibleFontEdited = useRef(false);
   const bibleVersionEdited = useRef(false);
+  const prevLocaleRef = useRef(locale);
   const [selectedBreakfastId, setSelectedBreakfastId] = useState<string | undefined>(undefined);
   const [watchingBreakfastId, setWatchingBreakfastId] = useState<string | undefined>(undefined);
   const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(undefined);
@@ -274,7 +281,7 @@ export function HomeScreen(props: Props) {
   const [reduceTransparency, setReduceTransparency] = useState(false);
   const [navHeight, setNavHeight] = useState(80);
   const keyboardVisible = useKeyboardVisible();
-  const [dailyVerse, setDailyVerse] = useState<DailyVerse>(() => getOfflineDailyVerse());
+  const [dailyVerse, setDailyVerse] = useState<DailyVerse>(() => getOfflineDailyVerse(undefined, locale));
   const [downloadRequest, setDownloadRequest] = useState<DownloadRequest | null>(null);
   const [{ daily: fullDailyBreakfast, items: breakfasts }, setBreakfastCatalogue] = useState(emptyBreakfastCatalogue);
   const [breakfastLoading, setBreakfastLoading] = useState(true);
@@ -332,8 +339,8 @@ export function HomeScreen(props: Props) {
   dailyBreakfastRef.current = fullDailyBreakfast;
 
   const dailyVerseDisplay = useMemo(
-    () => resolveHomeDailyVerseDisplay(fullDailyBreakfast, dailyVerse),
-    [fullDailyBreakfast, dailyVerse],
+    () => resolveHomeDailyVerseDisplay(fullDailyBreakfast, dailyVerse, locale),
+    [fullDailyBreakfast, dailyVerse, locale],
   );
   const selectWatchingBreakfast = useCallback((nextId?: string, preserveSequence = false) => {
     const daily = dailyBreakfastRef.current;
@@ -642,8 +649,11 @@ export function HomeScreen(props: Props) {
       }
     }).catch(() => {});
     loadBibleVersion(props.readerId).then(version => {
-      if (active && !bibleVersionEdited.current) {
-        setBibleVersion(version);
+      if (!active || bibleVersionEdited.current) return;
+      if (locale === 'en') {
+        setBibleVersion('nkjv');
+      } else {
+        setBibleVersion(version === 'nkjv' ? DEFAULT_BIBLE_VERSION : version);
       }
     }).catch(() => {});
     return () => { active = false; };
@@ -651,13 +661,36 @@ export function HomeScreen(props: Props) {
 
   useEffect(() => {
     let active = true;
-    fetchDailyVerse().then(verse => {
+    const prevLocale = prevLocaleRef.current;
+    prevLocaleRef.current = locale;
+
+    setDailyVerse(getOfflineDailyVerse(undefined, locale));
+    fetchDailyVerse(undefined, locale).then(verse => {
       if (active && verse) {
         setDailyVerse(verse);
       }
     }).catch(() => {});
+
+    if (prevLocale !== locale) {
+      bibleVersionEdited.current = true;
+      if (locale === 'en') {
+        setBibleVersion('nkjv');
+        void saveBibleVersion(props.readerId, 'nkjv');
+      } else {
+        void loadPreferredFrenchBibleVersion(props.readerId)
+          .then(preferredFr => {
+            if (!active) return;
+            setBibleVersion(preferredFr);
+            void saveBibleVersion(props.readerId, preferredFr);
+          })
+          .catch(() => {
+            if (!active) return;
+            setBibleVersion(DEFAULT_BIBLE_VERSION);
+          });
+      }
+    }
     return () => { active = false; };
-  }, []);
+  }, [locale, props.readerId]);
 
   const changeBibleFontSize = (size: FontSizeMode) => {
     bibleFontEdited.current = true;
@@ -737,11 +770,11 @@ export function HomeScreen(props: Props) {
   const shareVerse = async () => {
     try {
       await Share.share({
-        message: formatShareDailyVerse(dailyVerseDisplay.verse),
-        title: `Verset du jour : ${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}.${dailyVerseDisplay.verse.number}`,
+        message: formatShareDailyVerse(dailyVerseDisplay.verse, locale),
+        title: `${t('home.dailyVerseTitle')} : ${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}.${dailyVerseDisplay.verse.number}`,
       });
     } catch {
-      Alert.alert('Partage indisponible', 'Veuillez réessayer dans un instant.');
+      Alert.alert(t('common.error'), t('errors.generic'));
     }
   };
 
@@ -988,9 +1021,12 @@ export function HomeScreen(props: Props) {
                   <Text textBreakStrategy="highQuality" lineBreakStrategyIOS="push-out" style={s.verse}>{dailyVerseDisplay.verse.text}</Text>
                   <Text style={s.reference}>
                     {dailyVerseDisplay.isFromBreakfast && dailyVerseDisplay.passageRefLabel
-                      ? `${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}.${dailyVerseDisplay.verse.number} · ${t('home.readPassage')} (${dailyVerseDisplay.passageRefLabel}) →`
-                      : `${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}.${dailyVerseDisplay.verse.number} · ${t('home.readPassage')} →`}
+                      ? `${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}.${dailyVerseDisplay.verse.number} (${dailyVerseDisplay.versionName}) · ${t('home.readPassage')} (${dailyVerseDisplay.passageRefLabel}) →`
+                      : `${dailyVerseDisplay.verse.bookName} ${dailyVerseDisplay.verse.chapter}.${dailyVerseDisplay.verse.number} (${dailyVerseDisplay.versionName}) · ${t('home.readPassage')} →`}
                   </Text>
+                  {dailyVerseDisplay.englishUnavailable && (
+                    <Text style={s.referenceUnavailable}>{t('home.dailyVerseEnglishUnavailable')}</Text>
+                  )}
                 </View>
               </Pressable>
             </View>
@@ -1442,7 +1478,7 @@ function createStyles(c: ThemeColors, isDark: boolean) {
   verseCard: { marginTop: 12, borderRadius: 24, padding: 20, backgroundColor: c.surface, borderWidth: 1, borderColor: isDark ? c.moonlightBorder : '#F0ECE5' },
   verseHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }, shareButton: { marginTop: -10, marginBottom: -8, marginRight: -12 },
   verseBody: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' }, quote: { fontFamily: fonts.bold, fontSize: 54, lineHeight: 56, color: c.amber, marginTop: -1 },
-  verse: { fontFamily: fonts.body, fontSize: 16, lineHeight: 24, color: c.text }, reference: { fontFamily: fonts.medium, fontSize: 12, lineHeight: 18, color: c.muted, marginTop: 6 },
+  verse: { fontFamily: fonts.body, fontSize: 16, lineHeight: 24, color: c.text }, reference: { fontFamily: fonts.medium, fontSize: 12, lineHeight: 18, color: c.muted, marginTop: 6 }, referenceUnavailable: { fontFamily: fonts.medium, fontSize: 11, lineHeight: 16, color: c.amberText, marginTop: 4 },
   section: { marginTop: 24 }, sectionHeading: { minHeight: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 },
   sectionTitle: { fontFamily: fonts.heading, fontSize: 18, lineHeight: 25, color: c.text, flexShrink: 1, letterSpacing: -0.35 },
   textAction: { minHeight: 48, justifyContent: 'center', paddingLeft: 4, flexShrink: 0, marginVertical: -8 }, link: { fontFamily: fonts.heading, color: c.action, fontSize: 12, lineHeight: 18 },

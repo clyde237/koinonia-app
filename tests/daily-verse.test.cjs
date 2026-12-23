@@ -96,12 +96,21 @@ test('formatShareDailyVerse produces clean message with citation and branding', 
   assert.ok(formatted.includes('Koinonia · Verset du jour'));
 });
 
-test('fetchDailyVerse returns valid verse even offline or without network', async () => {
-  const verse = await fetchDailyVerse('2026-11-21');
-  assert.ok(verse);
-  assert.equal(verse.date, '2026-11-21');
-  assert.ok(verse.text);
-  assert.ok(verse.bookName);
-  assert.ok(verse.chapter > 0);
-  assert.ok(verse.number > 0);
+test('fetchDailyVerse returns valid verse even offline or without network in FR and EN (NKJV)', async () => {
+  const verseFr = await fetchDailyVerse('2026-11-21', 'fr');
+  assert.ok(verseFr);
+  assert.equal(verseFr.date, '2026-11-21');
+  assert.equal(verseFr.version, 'lsg');
+  assert.equal(verseFr.versionName, 'Louis Segond 1910');
+
+  const verseEn = await fetchDailyVerse('2026-11-21', 'en');
+  assert.ok(verseEn);
+  assert.equal(verseEn.date, '2026-11-21');
+  assert.equal(verseEn.version, 'nkjv');
+  assert.equal(verseEn.versionName, 'New King James Version');
+  assert.equal(verseEn.bookId, verseFr.bookId);
+
+  const sharedEn = formatShareDailyVerse(verseEn, 'en');
+  assert.ok(sharedEn.includes('New King James Version'));
+  assert.ok(sharedEn.includes('Verse of the day'));
 });
