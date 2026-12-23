@@ -32,6 +32,19 @@
     "themeToDark": "Switch to dark mode",
     "beta": "BETA"
   },
+  "headerMenu": {
+    "menuTitle": "Account menu",
+    "avatarTriggerLabel": "Account menu and preferences",
+    "avatarTriggerWithUnread": "Account menu, {{count}} unread notifications",
+    "closeMenu": "Close menu",
+    "notifications": "Notifications",
+    "notificationsWithCount": "Notifications, {{count}} unread",
+    "language": "Language",
+    "theme": "Theme",
+    "themeLight": "Light",
+    "themeDark": "Dark",
+    "themeSystem": "System"
+  },
   "splash": {
     "tagline": "Fellowship with the Holy Spirit"
   },
@@ -154,6 +167,7 @@
     "greetingMorning": "Good morning",
     "greetingAfternoon": "Good afternoon",
     "greetingEvening": "Good evening",
+    "welcomeHeadline": "May your day begin in peace",
     "dailyVerseTitle": "Verse of the day",
     "readPassage": "Read passage",
     "dailyBreakfast": "Today's Breakfast",

@@ -13,6 +13,7 @@ export type ThemeContextType = {
 };
 
 const THEME_STORAGE_KEY = 'koinonia_theme_mode';
+let cachedInitialTheme: ThemeMode | null = null;
 
 let secureStoreModule: typeof import('expo-secure-store') | null | undefined;
 async function getSecureStore() {
@@ -28,7 +29,7 @@ async function getSecureStore() {
 
 const memoryStore = new Map<string, string>();
 
-async function getSavedTheme(): Promise<ThemeMode | null> {
+export async function getSavedTheme(): Promise<ThemeMode | null> {
   try {
     const ss = await getSecureStore();
     if (ss) {
@@ -43,7 +44,8 @@ async function getSavedTheme(): Promise<ThemeMode | null> {
   return null;
 }
 
-async function saveTheme(mode: ThemeMode): Promise<void> {
+export async function saveTheme(mode: ThemeMode): Promise<void> {
+  cachedInitialTheme = mode;
   memoryStore.set(THEME_STORAGE_KEY, mode);
   try {
     const ss = await getSecureStore();
@@ -53,6 +55,16 @@ async function saveTheme(mode: ThemeMode): Promise<void> {
   } catch {
     // ignore
   }
+}
+
+export async function hydrateThemePreference(): Promise<ThemeMode> {
+  const saved = await getSavedTheme();
+  if (saved) {
+    cachedInitialTheme = saved;
+    return saved;
+  }
+  cachedInitialTheme = 'system';
+  return 'system';
 }
 
 const ThemeContext = createContext<ThemeContextType>({
@@ -65,14 +77,18 @@ const ThemeContext = createContext<ThemeContextType>({
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
-  const [mode, setModeState] = useState<ThemeMode>('system');
+  const [mode, setModeState] = useState<ThemeMode>(() => cachedInitialTheme ?? 'system');
 
   useEffect(() => {
+    let active = true;
     getSavedTheme().then(saved => {
-      if (saved) {
-        setModeState(saved);
-      }
+      if (!active || !saved) return;
+      cachedInitialTheme = saved;
+      setModeState(saved);
     });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const isDark = useMemo(() => {

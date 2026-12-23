@@ -16,6 +16,24 @@ export function getDateLocale(locale: AppLocale): string {
   return locale === 'en' ? 'en-US' : 'fr-FR';
 }
 
+export function getActiveLocale(): AppLocale {
+  return normalizeLocale(i18next.language);
+}
+
+export function formatLocalizedNumber(value: number, locale?: AppLocale): string {
+  const target = getDateLocale(locale ?? getActiveLocale());
+  return new Intl.NumberFormat(target).format(value);
+}
+
+export function formatLocalizedDate(
+  date: Date,
+  options: Intl.DateTimeFormatOptions,
+  locale?: AppLocale,
+): string {
+  const target = getDateLocale(locale ?? getActiveLocale());
+  return new Intl.DateTimeFormat(target, options).format(date);
+}
+
 export function detectSystemLocale(): AppLocale {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports

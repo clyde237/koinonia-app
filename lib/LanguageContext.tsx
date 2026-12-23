@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { detectSystemLocale, getDateLocale, i18n, normalizeLocale, type AppLocale } from './i18n';
 
 const LOCALE_STORAGE_KEY = 'koinonia_locale_v1';
+let cachedInitialLocale: AppLocale | null = null;
 
 let secureStoreModule: typeof import('expo-secure-store') | null | undefined;
 async function getSecureStore() {
@@ -34,6 +35,7 @@ export async function getSavedLocale(): Promise<AppLocale | null> {
 }
 
 export async function saveLocale(locale: AppLocale): Promise<void> {
+  cachedInitialLocale = locale;
   memoryStore.set(LOCALE_STORAGE_KEY, locale);
   try {
     const ss = await getSecureStore();
@@ -43,6 +45,16 @@ export async function saveLocale(locale: AppLocale): Promise<void> {
   } catch {
     // ignore
   }
+}
+
+export async function hydrateLocalePreference(): Promise<AppLocale> {
+  const saved = await getSavedLocale();
+  const resolved = saved ?? detectSystemLocale();
+  cachedInitialLocale = resolved;
+  if (i18n.language !== resolved) {
+    await i18n.changeLanguage(resolved);
+  }
+  return resolved;
 }
 
 export type LanguageContextType = {
@@ -61,7 +73,7 @@ const LanguageContext = createContext<LanguageContextType>({
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const [locale, setLocaleState] = useState<AppLocale>(() => {
-    const current = i18n.language ? normalizeLocale(i18n.language) : detectSystemLocale();
+    const current = cachedInitialLocale ?? (i18n.language ? normalizeLocale(i18n.language) : detectSystemLocale());
     return current;
   });
 

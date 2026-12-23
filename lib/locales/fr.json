@@ -32,6 +32,19 @@
     "themeToDark": "Passer en mode nuit",
     "beta": "BÊTA"
   },
+  "headerMenu": {
+    "menuTitle": "Menu du compte",
+    "avatarTriggerLabel": "Menu du compte et préférences",
+    "avatarTriggerWithUnread": "Menu du compte, {{count}} notifications non lues",
+    "closeMenu": "Fermer le menu",
+    "notifications": "Notifications",
+    "notificationsWithCount": "Notifications, {{count}} non lues",
+    "language": "Langue",
+    "theme": "Thème",
+    "themeLight": "Clair",
+    "themeDark": "Sombre",
+    "themeSystem": "Système"
+  },
   "splash": {
     "tagline": "Communion avec le Saint-Esprit"
   },
@@ -154,6 +167,7 @@
     "greetingMorning": "Bonjour",
     "greetingAfternoon": "Bon après-midi",
     "greetingEvening": "Bonsoir",
+    "welcomeHeadline": "Que ta journée commence dans la paix",
     "dailyVerseTitle": "Verset du jour",
     "readPassage": "Lire le texte",
     "dailyBreakfast": "Breakfast du jour",
