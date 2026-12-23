@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { memo, useMemo, useState, type ReactNode } from 'react';
+import { memo, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
   Image,
   Pressable,
@@ -11,10 +11,14 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { ArrowLeft, Bell, Moon, Search, Sun } from 'lucide-react-native';
+import { ArrowLeft, Search } from 'lucide-react-native';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 import { useLanguage } from '../lib/LanguageContext';
+import { useHeaderProfile } from '../lib/HeaderProfileContext';
+import { formatLocalizedNumber } from '../lib/i18n';
+import type { AnchorRect } from '../lib/avatar-menu-layout';
+import { AvatarMenuPopover } from './AvatarMenuPopover';
 import { BetaBadge } from './BetaBadge';
 
 export interface AppHeaderProps {
@@ -25,6 +29,7 @@ export interface AppHeaderProps {
   onBack?: () => void;
   backAccessibilityLabel?: string;
   showThemeToggle?: boolean;
+  showAvatarMenu?: boolean;
   searchAction?: {
     active: boolean;
     onPress: () => void;
@@ -76,30 +81,55 @@ export const AppHeader = memo(function AppHeader({
   subtitle,
   badgeLabel,
   onBack,
-  backAccessibilityLabel = 'Retour',
-  showThemeToggle = true,
+  backAccessibilityLabel,
+  showAvatarMenu = true,
   searchAction,
   onOpenNotifications,
   unreadNotifCount,
-  onOpenProfile,
   profilePhoto,
   photoHeaders,
-  profileInitials = 'K',
+  profileInitials,
   rightActions,
   style,
 }: AppHeaderProps) {
-  const { isDark, colors: c, toggleTheme } = useTheme();
-  const { t } = useLanguage();
-  const resolvedBackLabel = backAccessibilityLabel === 'Retour' ? t('common.back') : backAccessibilityLabel;
+  const { isDark, colors: c } = useTheme();
+  const { t, locale } = useLanguage();
+  const headerProfile = useHeaderProfile();
+  const resolvedBackLabel = backAccessibilityLabel ?? t('common.back');
+  const resolvedNotifications = onOpenNotifications ?? headerProfile.onOpenNotifications;
+  const resolvedUnreadCount = unreadNotifCount ?? headerProfile.unreadNotifCount ?? 0;
+  const resolvedPhoto = profilePhoto !== undefined ? profilePhoto : headerProfile.profilePhoto;
+  const resolvedPhotoHeaders = photoHeaders ?? headerProfile.photoHeaders;
+  const resolvedInitials = profileInitials ?? headerProfile.profileInitials ?? 'K';
+
   const { width, fontScale } = useWindowDimensions();
   const [measuredWidth, setMeasuredWidth] = useState<number>();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<AnchorRect | null>(null);
+  const avatarTriggerRef = useRef<ComponentRef<typeof View>>(null);
+
   const s = useMemo(() => createHeaderStyles(c, isDark), [c, isDark]);
   const isLogo = variant === 'logo';
-  const actionCount = [showThemeToggle, searchAction, onOpenNotifications, onOpenProfile, rightActions].filter(Boolean).length;
+  const hasAvatarTrigger = Boolean(showAvatarMenu);
+  const actionCount = [searchAction, hasAvatarTrigger, rightActions].filter(Boolean).length;
   const sideWidth = actionCount * controls.touchSize + Math.max(0, actionCount - 1) * actionGap
     + (actionCount ? identityGap : 0) + (!isLogo && onBack ? controls.touchSize + identityGap : 0);
   const availableWidth = measuredWidth ?? width - 40;
   const stacked = !isLogo && availableWidth - sideWidth < 172 * fontScale;
+
+  const openAvatarMenu = () => {
+    const node = avatarTriggerRef.current;
+    if (node && typeof node.measureInWindow === 'function') {
+      node.measureInWindow((x: number, y: number, w: number, h: number) => {
+        if (w > 0 && h > 0) {
+          setMenuAnchor({ x, y, width: w, height: h });
+        }
+        setMenuOpen(true);
+      });
+      return;
+    }
+    setMenuOpen(true);
+  };
 
   const back = !isLogo && onBack && (
     <HeaderButton label={resolvedBackLabel} onPress={onBack} styles={s}>
@@ -112,7 +142,7 @@ export const AppHeader = memo(function AppHeader({
       <Image
         source={isDark ? require('../assets/logo-koinonia_w.png') : require('../assets/logo-koinonia.png')}
         resizeMode="contain"
-        accessibilityLabel="Koinonia"
+        accessibilityLabel={t('common.appName')}
         style={s.logo}
       />
       <BetaBadge />
@@ -125,6 +155,14 @@ export const AppHeader = memo(function AppHeader({
     </View>
   );
 
+  const avatarAccessibilityLabel = resolvedUnreadCount > 0
+    ? t('headerMenu.avatarTriggerWithUnread', { count: resolvedUnreadCount })
+    : t('headerMenu.avatarTriggerLabel');
+
+  const formattedBadgeText = resolvedUnreadCount > 99
+    ? '99+'
+    : formatLocalizedNumber(resolvedUnreadCount, locale);
+
   return (
     <View style={style}>
       <View style={s.header} onLayout={event => setMeasuredWidth(event.nativeEvent.layout.width)}>
@@ -133,13 +171,6 @@ export const AppHeader = memo(function AppHeader({
           {!stacked && identity}
           {actionCount > 0 && (
             <View style={[s.actions, stacked && s.actionsEnd]}>
-              {showThemeToggle && (
-                <HeaderButton label={isDark ? t('common.themeToLight') : t('common.themeToDark')} onPress={toggleTheme} styles={s}>
-                  {isDark
-                    ? <Sun size={iconSize} color={c.action} strokeWidth={iconStroke} />
-                    : <Moon size={iconSize} color={c.text} strokeWidth={iconStroke} />}
-                </HeaderButton>
-              )}
               {searchAction && (
                 <HeaderButton
                   label={searchAction.accessibilityLabel}
@@ -151,31 +182,46 @@ export const AppHeader = memo(function AppHeader({
                   <Search size={iconSize} color={searchAction.active ? c.action : c.text} strokeWidth={iconStroke} />
                 </HeaderButton>
               )}
-              {onOpenNotifications && (
-                <HeaderButton
-                  label={unreadNotifCount ? `Notifications, ${unreadNotifCount} non lues` : 'Notifications'}
-                  onPress={onOpenNotifications}
-                  styles={s}
-                >
-                  <Bell size={iconSize} color={c.text} strokeWidth={iconStroke} />
-                  {Boolean(unreadNotifCount) && <View style={s.bellBadge} />}
-                </HeaderButton>
-              )}
-              {onOpenProfile && (
-                <HeaderButton label="Mon profil" onPress={onOpenProfile} styles={s}>
-                  {profilePhoto ? (
-                    <Image source={{ uri: profilePhoto, headers: photoHeaders }} style={s.avatarImage} />
-                  ) : (
-                    <Text maxFontSizeMultiplier={1.3} style={s.avatarInitials}>{profileInitials}</Text>
-                  )}
-                </HeaderButton>
-              )}
               {rightActions}
+              {hasAvatarTrigger && (
+                <View ref={avatarTriggerRef} collapsable={false}>
+                  <HeaderButton
+                    label={avatarAccessibilityLabel}
+                    onPress={openAvatarMenu}
+                    styles={s}
+                    active={menuOpen}
+                    state={{ expanded: menuOpen }}
+                  >
+                    {resolvedPhoto ? (
+                      <Image source={{ uri: resolvedPhoto, headers: resolvedPhotoHeaders }} style={s.avatarImage} />
+                    ) : (
+                      <Text maxFontSizeMultiplier={1.3} style={s.avatarInitials}>{resolvedInitials}</Text>
+                    )}
+                    {resolvedUnreadCount > 0 && (
+                      <View style={s.avatarUnreadBadge} pointerEvents="none">
+                        <Text maxFontSizeMultiplier={1.1} style={s.avatarUnreadText}>
+                          {formattedBadgeText}
+                        </Text>
+                      </View>
+                    )}
+                  </HeaderButton>
+                </View>
+              )}
             </View>
           )}
         </View>
         {stacked && identity}
       </View>
+
+      {hasAvatarTrigger && (
+        <AvatarMenuPopover
+          visible={menuOpen}
+          anchor={menuAnchor}
+          unreadNotifCount={resolvedUnreadCount}
+          onClose={() => setMenuOpen(false)}
+          onOpenNotifications={resolvedNotifications}
+        />
+      )}
     </View>
   );
 });
@@ -216,16 +262,25 @@ function createHeaderStyles(c: ThemeColors, isDark: boolean) {
     active: { backgroundColor: c.mint, borderColor: c.action },
     disabled: { opacity: 0.6 },
     pressed: { opacity: controls.pressedOpacity },
-    bellBadge: {
+    avatarUnreadBadge: {
       position: 'absolute',
-      top: 7,
-      right: 8,
-      width: 9,
-      height: 9,
-      borderRadius: 5,
-      backgroundColor: c.amber,
-      borderWidth: 1,
+      top: -2,
+      right: -3,
+      minWidth: 19,
+      height: 19,
+      paddingHorizontal: 5,
+      borderRadius: 10,
+      backgroundColor: c.critical,
+      borderWidth: 2,
       borderColor: isDark ? c.surfaceRaised : c.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    avatarUnreadText: {
+      fontFamily: fonts.bold,
+      fontSize: 10,
+      color: c.onCritical,
+      includeFontPadding: false,
     },
     avatarImage: { width: 40, height: 40, borderRadius: 20 },
     avatarInitials: { fontFamily: fonts.bold, fontSize: 16, color: c.action, includeFontPadding: false },

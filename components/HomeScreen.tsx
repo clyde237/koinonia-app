@@ -82,6 +82,7 @@ import { DownloadModal, type DownloadRequest } from './DownloadModal';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
 import { useTheme } from '../lib/ThemeContext';
 import { useLanguage } from '../lib/LanguageContext';
+import { HeaderProfileProvider } from '../lib/HeaderProfileContext';
 import { BreakfastsScreen } from './BreakfastsScreen';
 import { GroupsScreen } from './GroupsScreen';
 import { BIBLE_FONT_SIZES, BibleScreen, type FontSizeMode } from './BibleScreen';
@@ -619,6 +620,16 @@ export function HomeScreen(props: Props) {
   const blurTarget = useRef<ComponentRef<typeof View> | null>(null);
   const firstName = props.name.trim().split(/\s+/)[0] || 'à vous';
   const initials = props.name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase() || 'K';
+  const headerProfileValue = useMemo(
+    () => ({
+      profilePhoto: props.profilePhoto,
+      photoHeaders: props.photoHeaders,
+      profileInitials: initials,
+      unreadNotifCount,
+      onOpenNotifications: () => setIsNotifMenuOpen(true),
+    }),
+    [props.profilePhoto, props.photoHeaders, initials, unreadNotifCount],
+  );
   const bottom = bottomNavOffset(insets.bottom);
 
   useEffect(() => {
@@ -803,6 +814,7 @@ export function HomeScreen(props: Props) {
     <View style={s.root}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <SafeAreaView edges={['top', 'left', 'right']} style={[s.grow, { backgroundColor: c.canvas }]}>
+        <HeaderProfileProvider value={headerProfileValue}>
         <BlurTargetView ref={blurTarget} style={[s.grow, { backgroundColor: c.canvas }]}>
           <FiligraneWatermark opacity={isDark ? 0.12 : 0.15} />
           {currentScreen === 'home' ? (
@@ -833,7 +845,7 @@ export function HomeScreen(props: Props) {
             <View style={s.welcome}>
               <Text style={s.greeting}>{t('home.greetingMorning')}, {firstName}</Text>
               <Text accessibilityRole="header" textBreakStrategy="balanced" lineBreakStrategyIOS="push-out" style={[s.welcomeTitle, compact && s.welcomeTitleCompact]}>
-                {locale === 'en' ? 'May your day begin in peace' : 'Que ta journée commence dans la paix'}
+                {t('home.welcomeHeadline')}
               </Text>
             </View>
 
@@ -1177,6 +1189,7 @@ export function HomeScreen(props: Props) {
           />
         )}
         </BlurTargetView>
+        </HeaderProfileProvider>
       </SafeAreaView>
 
       <BottomNav

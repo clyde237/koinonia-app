@@ -18,8 +18,8 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { ThemeProvider, useTheme } from './lib/ThemeContext';
-import { LanguageProvider, useLanguage } from './lib/LanguageContext';
+import { ThemeProvider, hydrateThemePreference, useTheme } from './lib/ThemeContext';
+import { LanguageProvider, hydrateLocalePreference, useLanguage } from './lib/LanguageContext';
 import { ensureNotificationChannelsRegistered } from './lib/breakfast-push';
 
 function MainApp() {
@@ -110,7 +110,21 @@ export default function App() {
     Poppins_400Regular,
     Poppins_500Medium,
   });
-  if (!fontsLoaded && !fontError) return null;
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([hydrateThemePreference(), hydrateLocalePreference()])
+      .catch(() => {})
+      .finally(() => {
+        if (active) setPrefsHydrated(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if ((!fontsLoaded && !fontError) || !prefsHydrated) return null;
 
   return (
     <SafeAreaProvider>

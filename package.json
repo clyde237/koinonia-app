@@ -66,7 +66,8 @@
     "test:offline-ux": "node --test --test-isolation=none tests/offline-keyboard-bible.test.cjs",
     "test:i18n": "node --test --test-isolation=none tests/i18n.test.cjs",
     "test:library": "node --test --test-isolation=none tests/books-library.test.cjs",
-    "test": "npm run test:bible && npm run test:cantiques && npm run test:daily-verse && npm run test:breakfasts && npm run test:breakfast-push && npm run test:communities && npm run test:events && npm run test:theme && npm run test:auth && npm run test:offline-ux && npm run test:i18n && npm run test:library",
+    "test:avatar-menu": "node --test --test-isolation=none tests/avatar-menu.test.cjs",
+    "test": "npm run test:bible && npm run test:cantiques && npm run test:daily-verse && npm run test:breakfasts && npm run test:breakfast-push && npm run test:communities && npm run test:events && npm run test:theme && npm run test:auth && npm run test:offline-ux && npm run test:i18n && npm run test:library && npm run test:avatar-menu",
     "test:auth": "node --test --test-isolation=none tests/auth-errors.test.cjs"
   },
   "private": true

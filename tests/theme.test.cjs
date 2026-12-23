@@ -108,17 +108,28 @@ function evaluate(code, requireModule) {
 
 const theme = evaluate(compile('lib/theme.ts'), require);
 const headerCode = compile('components/AppHeader.tsx');
+const avatarMenuCode = compile('components/AvatarMenuPopover.tsx');
 const navCode = compile('components/BottomNav.tsx');
 
 function loadComponent(code, { width, fontScale = 1, platform = 'android', version = 33, insets = { left: 0, right: 0, top: 0, bottom: 24 }, overrides = {} }) {
   const mocks = {
-    react: { memo: component => component, useMemo: factory => factory(), useState: () => [undefined, () => {}] },
+    react: {
+      memo: component => component,
+      useMemo: factory => factory(),
+      useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
+      useRef: value => ({ current: value }),
+      useEffect: () => {},
+      useCallback: fn => fn,
+    },
     'react/jsx-runtime': { jsx, jsxs },
     'react-native': {
       Image: 'Image', Pressable: 'Pressable', Text: 'Text', View: 'View',
       ScrollView: 'ScrollView', ActivityIndicator: 'ActivityIndicator', KeyboardAvoidingView: 'KeyboardAvoidingView',
       Modal: 'Modal', TextInput: 'TextInput', BackHandler: { addEventListener: () => ({ remove() {} }) },
-      StyleSheet: { create: styles => styles, absoluteFill: { position: 'absolute' } },
+      Animated: { Value: function () { return { setValue() {}, interpolate: () => 0 }; }, timing: () => ({ start(cb) { cb?.({ finished: true }); } }), View: 'AnimatedView' },
+      Easing: { out: fn => fn, in: fn => fn, cubic: v => v },
+      AccessibilityInfo: { isReduceMotionEnabled: async () => true },
+      StyleSheet: { create: styles => styles, absoluteFillObject: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }, absoluteFill: { position: 'absolute' } },
       Platform: { OS: platform, Version: version },
       useWindowDimensions: () => ({ width, fontScale }),
     },
@@ -126,8 +137,14 @@ function loadComponent(code, { width, fontScale = 1, platform = 'android', versi
     'expo-blur': { BlurView: 'BlurView' },
     'lucide-react-native': new Proxy({}, { get: (_, icon) => icon }),
     './BetaBadge': { BetaBadge: 'BetaBadge' },
+    './AvatarMenuPopover': { AvatarMenuPopover: 'AvatarMenuPopover' },
     '../lib/theme': theme,
-    '../lib/ThemeContext': { useTheme: () => ({ isDark: true, colors: theme.darkTheme, toggleTheme() {} }) },
+    '../lib/ThemeContext': { useTheme: () => ({ isDark: true, colors: theme.darkTheme, mode: 'system', setMode() {}, toggleTheme() {} }) },
+    '../lib/HeaderProfileContext': { useHeaderProfile: () => ({}) },
+    '../lib/i18n': {
+      formatLocalizedNumber: (n, loc = 'fr') => new Intl.NumberFormat(loc === 'en' ? 'en-US' : 'fr-FR').format(n),
+    },
+    '../lib/avatar-menu-layout': require('../lib/avatar-menu-layout.ts'),
     '../lib/LanguageContext': {
       useLanguage: () => {
         const fr = require('../lib/locales/fr.json');
@@ -150,38 +167,38 @@ function find(tree, predicate) {
   return [...(predicate(tree) ? [tree] : []), ...find(tree.props.children, predicate)];
 }
 
-test('Metro keeps the native Pressable style callbacks in both shared components', () => {
-  for (const code of [headerCode, navCode]) {
+test('Metro keeps the native Pressable style callbacks in shared header, avatar menu, and bottom nav', () => {
+  for (const code of [headerCode, avatarMenuCode, navCode]) {
     assert.match(code, /require\(["']react\/jsx-runtime["']\)/);
     assert.doesNotMatch(code, /react-native-css-interop\/jsx-runtime/);
   }
 });
 
-test('crowded headers leave room for the title, with circular targets and larger icon marks', () => {
+test('crowded headers leave room for the title, with 48x48 circular targets and unified avatar menu trigger', () => {
   const props = {
     title: 'Communautés',
     badgeLabel: 'LSG 1910',
     onBack() {},
     onOpenNotifications() {},
     unreadNotifCount: 3,
+    profileInitials: 'CT',
     searchAction: { active: true, onPress() {}, accessibilityLabel: 'Rechercher' },
   };
   for (const [width, fontScale, expectedRows] of [[320, 1, 2], [390, 1.5, 2], [768, 1, 1]]) {
     const { AppHeader } = loadComponent(headerCode, { width, fontScale });
-    const header = AppHeader(props).props.children;
+    const header = AppHeader(props).props.children[0];
     const rows = header.props.children.filter(Boolean);
     assert.equal(rows.length, expectedRows);
     assert.equal(find(rows.at(-1), node => node.props.accessibilityRole === 'header')[0].props.children, props.title);
     const buttons = find(rows[0], node => typeof node.type === 'function');
-    assert.equal(buttons.length, 4);
+    assert.equal(buttons.length, 3);
     for (const button of buttons) {
       const pressable = button.type(button.props);
       const [circle] = pressable.props.style({ pressed: false });
       assert.deepEqual([circle.width, circle.height, circle.borderRadius], [48, 48, 24]);
-      const [icon] = find(pressable, node => node.props.size === 24);
-      assert.ok(icon);
     }
-    assert.equal(buttons[3].props.label, 'Notifications, 3 non lues');
+    assert.equal(buttons[2].props.label, 'Menu du compte, 3 notifications non lues');
+    assert.deepEqual(buttons[2].props.state, { expanded: false });
   }
 });
 

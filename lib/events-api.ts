@@ -1,3 +1,5 @@
+import { getDateLocale, getActiveLocale } from './i18n';
+
 function getApiUrl(): string {
   if (process.env.EXPO_PUBLIC_API_URL) return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
   if (typeof __DEV__ === 'undefined' || !__DEV__) return '';
@@ -97,7 +99,7 @@ export async function loadEvents(signal?: AbortSignal): Promise<MobileEventItem[
 export function formatEventShortDate(dateIso: string): string {
   const date = new Date(`${dateIso}T12:00:00Z`);
   if (Number.isNaN(date.getTime())) return dateIso;
-  return new Intl.DateTimeFormat('fr-FR', {
+  return new Intl.DateTimeFormat(getDateLocale(getActiveLocale()), {
     day: 'numeric',
     month: 'short',
     timeZone: 'UTC',
@@ -107,7 +109,7 @@ export function formatEventShortDate(dateIso: string): string {
 export function formatEventLongDate(dateIso: string): string {
   const date = new Date(`${dateIso}T12:00:00Z`);
   if (Number.isNaN(date.getTime())) return dateIso;
-  return new Intl.DateTimeFormat('fr-FR', {
+  return new Intl.DateTimeFormat(getDateLocale(getActiveLocale()), {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
