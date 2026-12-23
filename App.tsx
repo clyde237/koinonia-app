@@ -20,6 +20,7 @@ import {
 } from 'react-native';
 import { ThemeProvider, useTheme } from './lib/ThemeContext';
 import { LanguageProvider, useLanguage } from './lib/LanguageContext';
+import { ensureNotificationChannelsRegistered } from './lib/breakfast-push';
 
 function MainApp() {
   const { isDark, colors } = useTheme();
@@ -31,6 +32,7 @@ function MainApp() {
 
   useEffect(() => {
     let active = true;
+    void ensureNotificationChannelsRegistered();
     AccessibilityInfo.isReduceMotionEnabled().then(value => { if (active) setReduced(value); }).catch(() => {});
     const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduced);
     return () => { active = false; subscription.remove(); };

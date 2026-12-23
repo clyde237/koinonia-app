@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
@@ -30,6 +30,7 @@ let setup: Promise<Notifications> | undefined;
 let registration: Promise<void> | undefined;
 let seenQueue: Promise<unknown> = Promise.resolve();
 let signingOut = false;
+let lastHandledNotificationResponseId: string | null = null;
 
 export function setActiveCommunityChat(communityId: string | null) {
   activeCommunityChatId = communityId;
@@ -145,6 +146,10 @@ function getNotifications() {
     return notifications;
   }).catch(error => { setup = undefined; throw error; });
   return setup;
+}
+
+export function ensureNotificationChannelsRegistered() {
+  return getNotifications().then(() => undefined).catch(() => {});
 }
 
 async function ensureAlarmPermissionAndChannel() {
@@ -327,8 +332,12 @@ export function useBreakfastPush(
   },
 ) {
   const communityEnabled = communityOptions?.enabled ?? true;
-  const onCommunityMessage = communityOptions?.onMessageReceived;
-  const onOpenCommunity = communityOptions?.onOpenCommunity;
+  const refreshBreakfastsRef = useRef(refreshBreakfasts);
+  refreshBreakfastsRef.current = refreshBreakfasts;
+  const onCommunityMessageRef = useRef(communityOptions?.onMessageReceived);
+  onCommunityMessageRef.current = communityOptions?.onMessageReceived;
+  const onOpenCommunityRef = useRef(communityOptions?.onOpenCommunity);
+  onOpenCommunityRef.current = communityOptions?.onOpenCommunity;
 
   useEffect(() => {
     foregroundEnabled = enabled;
@@ -357,6 +366,24 @@ export function useBreakfastPush(
     let removeListeners: (() => void) | undefined;
 
     setPushState('registering', 'Activation des canaux de notification…');
+
+    const handleNotificationResponse = (
+      response: import('expo-notifications').NotificationResponse | null | undefined,
+    ) => {
+      if (!response) return;
+      const identifier = response.notification.request.identifier;
+      if (identifier && identifier === lastHandledNotificationResponseId) return;
+      if (identifier) lastHandledNotificationResponseId = identifier;
+      const data = response.notification.request.content.data;
+      if (data?.type === 'breakfast-published') {
+        if (typeof data.breakfastId === 'string' && data.breakfastId) {
+          void markBreakfastSeen(data.breakfastId);
+        }
+        refreshBreakfastsRef.current();
+      } else if (data?.type === 'community-message' && typeof data.communityId === 'string' && data.communityId) {
+        onOpenCommunityRef.current?.(data.communityId);
+      }
+    };
 
     void getNotifications().then(notifications => {
       if (!active) return;
@@ -403,21 +430,21 @@ export function useBreakfastPush(
           if (typeof data.breakfastId === 'string' && data.breakfastId) {
             void markBreakfastSeen(data.breakfastId);
           }
-          refreshBreakfasts();
+          refreshBreakfastsRef.current();
         } else if (data?.type === 'community-message') {
           const communityId = typeof data.communityId === 'string' ? data.communityId : undefined;
           if (communityId) recordRemoteCommunityPush(communityId);
-          onCommunityMessage?.(communityId);
+          onCommunityMessageRef.current?.(communityId);
         }
       });
-      const responseListener = notifications.addNotificationResponseReceivedListener(response => {
-        const data = response.notification.request.content.data;
-        if (data?.type === 'breakfast-published') {
-          refreshBreakfasts();
-        } else if (data?.type === 'community-message' && typeof data.communityId === 'string' && data.communityId) {
-          onOpenCommunity?.(data.communityId);
-        }
-      });
+      const responseListener = notifications.addNotificationResponseReceivedListener(handleNotificationResponse);
+
+      void notifications.getLastNotificationResponseAsync()
+        .then(response => {
+          if (active && response) handleNotificationResponse(response);
+        })
+        .catch(() => {});
+
       removeListeners = () => {
         stateListener.remove();
         tokenListener.remove();
@@ -437,5 +464,5 @@ export function useBreakfastPush(
       foregroundEnabled = false;
       removeListeners?.();
     };
-  }, [enabled, communityEnabled, refreshBreakfasts, onCommunityMessage, onOpenCommunity]);
+  }, [enabled, communityEnabled]);
 }

@@ -25,6 +25,7 @@
     "expo-network": "~58.0.5",
     "expo-notifications": "~58.1.9",
     "expo-secure-store": "~58.0.3",
+    "expo-speech": "~58.0.4",
     "expo-status-bar": "~58.0.5",
     "expo-video": "~58.0.14",
     "expo-web-browser": "~58.0.8",
@@ -64,7 +65,8 @@
     "test:events": "node --test --test-isolation=none tests/events.test.cjs",
     "test:offline-ux": "node --test --test-isolation=none tests/offline-keyboard-bible.test.cjs",
     "test:i18n": "node --test --test-isolation=none tests/i18n.test.cjs",
-    "test": "npm run test:bible && npm run test:cantiques && npm run test:daily-verse && npm run test:breakfasts && npm run test:breakfast-push && npm run test:communities && npm run test:events && npm run test:theme && npm run test:auth && npm run test:offline-ux && npm run test:i18n",
+    "test:library": "node --test --test-isolation=none tests/books-library.test.cjs",
+    "test": "npm run test:bible && npm run test:cantiques && npm run test:daily-verse && npm run test:breakfasts && npm run test:breakfast-push && npm run test:communities && npm run test:events && npm run test:theme && npm run test:auth && npm run test:offline-ux && npm run test:i18n && npm run test:library",
     "test:auth": "node --test --test-isolation=none tests/auth-errors.test.cjs"
   },
   "private": true
