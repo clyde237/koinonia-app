@@ -374,4 +374,11 @@ test('the verse actions follow the latest selection and stay above the system co
   assertAnchor(2);
   byLabel(screen, 'Désélectionner tout')[0].props.onPress();
   assert.equal(byLabel(render(), 'Copier les versets sélectionnés').length, 0);
+
+  const [bibleHeader] = find(screen, node => node.type === 'AppHeader');
+  assert.equal(bibleHeader.props.badgeLabel, 'LSG');
+  const versionTexts = find(screen, node => node.props.accessibilityRole === 'radio').map(
+    radio => find(radio, child => typeof child.props?.children === 'string').map(child => child.props.children).join('')
+  );
+  assert.deepEqual(versionTexts, ['LSG', 'PDV', 'NKJV']);
 });
