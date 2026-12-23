@@ -16,6 +16,8 @@ export type BreakfastItem = {
   scriptureText: string;
   dailyVerseRef?: string;
   dailyVerse?: Omit<DailyVerse, 'date'> & { date?: string };
+  dailyVerseRefEn?: string;
+  dailyVerseEn?: Omit<DailyVerse, 'date'> & { date?: string };
   author: string;
   tags: string[];
   summary: string;

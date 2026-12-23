@@ -111,9 +111,20 @@ export function saveBibleFontSize(readerId: string, size: string): Promise<void>
 
 export async function loadBibleVersion(readerId: string): Promise<BibleVersionId> {
   const saved = await getStoredItem(`bible_${readerId}_version`);
-  return saved === 'pdv' ? 'pdv' : DEFAULT_BIBLE_VERSION;
+  if (saved === 'pdv' || saved === 'nkjv' || saved === 'lsg') return saved;
+  return DEFAULT_BIBLE_VERSION;
 }
 
-export function saveBibleVersion(readerId: string, version: BibleVersionId): Promise<void> {
+export async function loadPreferredFrenchBibleVersion(readerId: string): Promise<'lsg' | 'pdv'> {
+  const saved = await getStoredItem(`bible_${readerId}_fr_version`);
+  if (saved === 'pdv') return 'pdv';
+  const current = await getStoredItem(`bible_${readerId}_version`);
+  return current === 'pdv' ? 'pdv' : 'lsg';
+}
+
+export async function saveBibleVersion(readerId: string, version: BibleVersionId): Promise<void> {
+  if (version === 'lsg' || version === 'pdv') {
+    await setStoredItem(`bible_${readerId}_fr_version`, version);
+  }
   return setStoredItem(`bible_${readerId}_version`, version);
 }

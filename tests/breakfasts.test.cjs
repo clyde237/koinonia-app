@@ -735,6 +735,30 @@ test('home Verset du jour uses published Breakfast dailyVerseRef and opens Bible
   assert.equal(withoutDailyVerse.isFromBreakfast, false);
   assert.equal(withoutDailyVerse.verse.text, fallback.text);
   assert.deepEqual(withoutDailyVerse.passage, { bookId: fallback.bookId, chapter: fallback.chapter, verse: fallback.number });
+
+  // Bascule FR -> EN -> FR sur le verset du jour d'un Breakfast
+  const fallbackEn = getOfflineDailyVerse('2026-12-14', 'en');
+  const legacyDisplayEn = resolveHomeDailyVerseDisplay(breakfastWithVerse, fallbackEn, 'en');
+  assert.equal(legacyDisplayEn.isFromBreakfast, true);
+  assert.equal(legacyDisplayEn.englishUnavailable, true);
+  assert.equal(legacyDisplayEn.versionName, 'Louis Segond 1910');
+  assert.match(legacyDisplayEn.verse.text, /nouvelles/i);
+
+  const bilingualBreakfast = {
+    ...breakfastWithVerse,
+    dailyVerseRefEn: '2 Corinthians 5:17',
+  };
+  const bilingualEn = resolveHomeDailyVerseDisplay(bilingualBreakfast, fallbackEn, 'en');
+  assert.equal(bilingualEn.isFromBreakfast, true);
+  assert.equal(bilingualEn.englishUnavailable, false);
+  assert.equal(bilingualEn.versionName, 'New King James Version');
+  assert.equal(bilingualEn.verse.bookName, '2 Corinthians');
+  assert.match(bilingualEn.verse.text, /new creation/i);
+
+  const bilingualBackToFr = resolveHomeDailyVerseDisplay(bilingualBreakfast, fallback, 'fr');
+  assert.equal(bilingualBackToFr.englishUnavailable, false);
+  assert.equal(bilingualBackToFr.versionName, 'Louis Segond 1910');
+  assert.match(bilingualBackToFr.verse.text, /nouvelles/i);
 });
 
 test('breakfast playback passes media notification metadata and Android plugin adds Play/Pause notification controls', async () => {
