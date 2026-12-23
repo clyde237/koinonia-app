@@ -1072,7 +1072,7 @@ export function HomeScreen(props: Props) {
             >
               <BookMarked size={25} color={c.text} strokeWidth={1.5} />
               <Text style={[s.libraryTitle, s.grow]}>{t('home.openLibrary')}</Text>
-              <View style={s.neutralBadge}><Text style={s.badgeText}>{t('library.comingSoonTitle')}</Text></View>
+              <View style={s.neutralBadge}><Text style={s.badgeText}>{t('library.catalogBadge')}</Text></View>
               <ChevronRight size={18} color={c.muted} strokeWidth={1.5} />
             </Pressable>
           </ScrollView>
@@ -1291,7 +1291,7 @@ export function HomeScreen(props: Props) {
                       <Text style={s.detailMeta}>{t('home.moreLibraryDesc')}</Text>
                     </View>
                     <View style={s.neutralBadge}>
-                      <Text style={s.badgeText}>{t('library.comingSoonTitle')}</Text>
+                      <Text style={s.badgeText}>{t('library.catalogBadge')}</Text>
                     </View>
                     <ChevronRight size={20} color={c.muted} strokeWidth={1.6} />
                   </Pressable>
