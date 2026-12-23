@@ -428,7 +428,7 @@ export function BibleScreen({
       {/* Top Header unifié */}
       <AppHeader
         title={t('bible.title')}
-        badgeLabel={BIBLE_VERSIONS[activeVersion].code}
+        badgeLabel={BIBLE_VERSIONS[activeVersion].shortName}
         onBack={onBack ? goBack : undefined}
         backAccessibilityLabel={isSearchVisible ? t('common.back') : t('common.back')}
         searchAction={activeTab === 'bible' ? {
@@ -509,7 +509,7 @@ export function BibleScreen({
             { paddingHorizontal: gutter, paddingBottom: navHeight + Math.max(insets.bottom, 16) + 72 },
           ]}
         >
-          {/* Version Switcher: LSG 1910 / PDV 2017 */}
+          {/* Version Switcher: LSG / PDV / NKJV */}
           <View
             accessibilityRole="radiogroup"
             accessibilityLabel={t('settings.bibleVersionLabel')}
@@ -553,7 +553,7 @@ export function BibleScreen({
                       color: selected ? (isDark ? c.onHeroAction : '#FFFFFF') : c.muted,
                     }}
                   >
-                    {info.code}
+                    {info.shortName}
                   </Text>
                 </Pressable>
               );
