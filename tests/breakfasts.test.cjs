@@ -912,3 +912,24 @@ test('breakfast queue and playlist folders support sequential playback from firs
   assert.ok(breakfastsSrc.includes('BreakfastPlaylistsView'), 'BreakfastsScreen must integrate BreakfastPlaylistsView');
   assert.ok(viewsSrc.includes('handleLaunchPlaylist(pl, 0)'), 'Playlist card must allow launching directly from index 0');
 });
+
+test('app.json bumps Android versionCode above 1 and strips x86/x86_64 emulator ABIs for smaller installs', () => {
+  const {
+    applyAndroidPhoneArchitectures,
+    TARGET_ANDROID_ARCHITECTURES,
+  } = require('../plugins/withAndroidPhoneArchitectures.js');
+
+  const updated = applyAndroidPhoneArchitectures([
+    { type: 'property', key: 'reactNativeArchitectures', value: 'armeabi-v7a,arm64-v8a,x86,x86_64' },
+  ]);
+  assert.equal(updated[0].value, TARGET_ANDROID_ARCHITECTURES);
+
+  const appended = applyAndroidPhoneArchitectures([]);
+  assert.deepEqual(appended, [
+    { type: 'property', key: 'reactNativeArchitectures', value: 'armeabi-v7a,arm64-v8a' },
+  ]);
+
+  const appJson = JSON.parse(fs.readFileSync(path.join(__dirname, '../app.json'), 'utf8'));
+  assert.ok(Number.isInteger(appJson.expo.android.versionCode) && appJson.expo.android.versionCode >= 2);
+  assert.ok(appJson.expo.plugins.includes('./plugins/withAndroidPhoneArchitectures'));
+});
