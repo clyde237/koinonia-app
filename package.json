@@ -70,5 +70,14 @@
     "test": "npm run test:bible && npm run test:cantiques && npm run test:daily-verse && npm run test:breakfasts && npm run test:breakfast-push && npm run test:communities && npm run test:events && npm run test:theme && npm run test:auth && npm run test:offline-ux && npm run test:i18n && npm run test:library && npm run test:avatar-menu",
     "test:auth": "node --test --test-isolation=none tests/auth-errors.test.cjs"
   },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-video"
+        ]
+      }
+    }
+  },
   "private": true
 }
