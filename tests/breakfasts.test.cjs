@@ -763,7 +763,10 @@ test('home Verset du jour uses published Breakfast dailyVerseRef and opens Bible
 
 test('breakfast playback passes media notification metadata and Android plugin adds Play/Pause notification controls', async () => {
   const { buildBreakfastMediaMetadata } = require('../lib/breakfast-playback.ts');
-  const { patchExpoVideoPlaybackServiceSource } = require('../plugins/withExpoVideoNotificationControls.js');
+  const {
+    patchExpoVideoPlaybackServiceSource,
+    applyPlaybackServiceManifestExport,
+  } = require('../plugins/withExpoVideoNotificationControls.js');
 
   const meta = buildBreakfastMediaMetadata({
     title: 'Comprendre ce qu’est la prière',
@@ -795,8 +798,28 @@ test('breakfast playback passes media notification metadata and Android plugin a
   assert.ok(patchedKotlin.includes('if (isPlaying) "Pause" else "Lecture"'));
   assert.ok(patchedKotlin.includes('setShowActionsInCompactView(0, 1, 2)'));
   assert.ok(patchedKotlin.includes('onStartCommand'));
+  assert.ok(patchedKotlin.includes('setSessionActivity'));
+  assert.ok(patchedKotlin.includes('onIsPlayingChanged'));
+  assert.ok(!patchedKotlin.includes('override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {\n    return null'));
   // Idempotent : une seconde exécution ne modifie plus le code
   assert.equal(patchExpoVideoPlaybackServiceSource(patchedKotlin), patchedKotlin);
+
+  const manifestMock = applyPlaybackServiceManifestExport({
+    manifest: {
+      application: [{
+        service: [{
+          $: {
+            'android:name': 'expo.modules.video.playbackService.ExpoVideoPlaybackService',
+            'android:exported': 'false',
+          },
+        }],
+      }],
+    },
+  });
+  assert.equal(manifestMock.manifest.application[0].service[0].$['android:exported'], 'true');
+
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
+  assert.ok(pkgJson.expo?.autolinking?.android?.buildFromSource?.includes('expo-video'));
 
   const appJson = JSON.parse(fs.readFileSync(path.join(__dirname, '../app.json'), 'utf8'));
   assert.ok(appJson.expo.plugins.includes('./plugins/withExpoVideoNotificationControls'));
