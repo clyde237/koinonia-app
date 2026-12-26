@@ -284,7 +284,8 @@ export function searchOfflineBible(
     const chapters = getBookChapters(book.id, version);
     if (!chapters) continue;
 
-    for (let c = 1; c <= book.chaptersCount; c++) {
+    const localizedBook = getLocalizedBibleBook(book, version);
+    for (let c = 1; c <= localizedBook.chaptersCount; c++) {
       const verses = chapters[String(c)];
       if (!verses) continue;
 
@@ -292,7 +293,6 @@ export function searchOfflineBible(
         const normText = normalizeBibleText(verse.text);
         const matchesAll = rawTerms.every(term => normText.includes(term));
         if (matchesAll) {
-          const localizedBook = getLocalizedBibleBook(book, version);
           hits.push({
             number: verse.number,
             text: verse.text,

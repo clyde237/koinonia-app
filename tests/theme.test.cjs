@@ -271,12 +271,15 @@ test('Bible text and navigation labels meet 4.5:1 contrast in both themes', () =
 
 test('the verse actions follow the latest selection and stay above the system controls', () => {
   const passage = { bookId: 'jean', chapter: 16 };
-  const book = { id: 'jean', name: 'Jean', testament: 'NT' };
-  const verses = [1, 2, 3].map(number => ({ number, text: `Texte ${number}` }));
+  const book = { id: 'jean', name: 'Jean', testament: 'NT', chaptersCount: 21 };
+  const verses = [1, 2, 3].map(number => ({ number, text: number === 2 ? 'Dieu' : `Texte ${number}` }));
   const hooks = [];
   const effects = [];
   let cursor = 0;
   let firstRender = true;
+  const bookRequire = require('node:module').createRequire(path.join(root, 'data/strong/books.ts'));
+  const books = evaluate(compile('data/strong/books.ts'), bookRequire);
+  const strong = evaluate(compile('lib/bible-strong.ts'), id => id === '../data/strong/books' ? books : require(id));
   const { BibleScreen } = loadComponent(compile('components/BibleScreen.tsx'), {
     width: 360,
     insets: { left: 0, right: 0, top: 0, bottom: 26 },
@@ -312,6 +315,8 @@ test('the verse actions follow the latest selection and stay above the system co
         adjacentChapter: () => undefined,
         normalizeBibleText: text => text,
       },
+      '../lib/bible-strong': strong,
+      './StrongSheet': { StrongSheet: 'StrongSheet' },
       '../lib/bible-library': {
         loadBibleHighlights: async () => new Set(),
         saveBiblePosition: async () => {},
@@ -335,6 +340,22 @@ test('the verse actions follow the latest selection and stay above the system co
   let screen = render();
 
   const byLabel = (tree, label) => find(tree, node => node.props.accessibilityLabel?.startsWith(label));
+  const toggleStrong = () => {
+    byLabel(screen, 'Numéros Strong')[0].props.onPress();
+    screen = render();
+  };
+  assert.equal(byLabel(screen, 'Dieu, Strong').length, 0);
+  toggleStrong();
+  assert.equal(byLabel(screen, 'Numéros Strong')[0].props.accessibilityState.checked, true);
+  let stopped = false;
+  byLabel(screen, 'Dieu, Strong G2316')[0].props.onPress({ stopPropagation() { stopped = true; } });
+  assert.ok(stopped);
+  const sheet = find(render(), node => node.type === 'StrongSheet')[0];
+  assert.equal(sheet.props.selection.code, 'G2316');
+  assert.equal(sheet.props.selection.reference, 'Jean 16:2');
+  sheet.props.close();
+  toggleStrong();
+  assert.equal(byLabel(screen, 'Dieu, Strong').length, 0);
   const select = number => {
     byLabel(screen, `Verset ${number}.`)[0].props.onPress();
     screen = render();

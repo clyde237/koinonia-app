@@ -74,7 +74,7 @@ export function BibleSearch({ book, chapter, verses, version = DEFAULT_BIBLE_VER
         return { items: matches.map(verse => ({ passage: { bookId: book.id, chapter, verse: verse.number }, verse })), next: null };
       }
 
-      const passage = parseBibleReference(input);
+      const passage = parseBibleReference(input, version);
       if (!passage) return loadGlobalPage(input);
       if (!passage.verse) return { items: [{ passage }], next: null };
       const passageVerses = getChapterVerses(passage.bookId, passage.chapter, version);

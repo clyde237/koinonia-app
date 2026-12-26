@@ -50,6 +50,8 @@ import {
 import { DEFAULT_BIBLE_PASSAGE, loadBibleHighlights, loadBiblePosition, saveBibleHighlights, saveBiblePosition } from '../lib/bible-library';
 import { type Cantique } from '../data/cantiques';
 import { controls, fonts, type ThemeColors } from '../lib/theme';
+import { strongChapter } from '../lib/bible-strong';
+import { StrongSheet, type StrongSelection } from './StrongSheet';
 import { useTheme } from '../lib/ThemeContext';
 import { useLanguage } from '../lib/LanguageContext';
 import { AppHeader } from './AppHeader';
@@ -144,13 +146,18 @@ export function BibleScreen({
   const scrollTarget = useRef<number | undefined>(initialPassage?.verse);
 
   const rawCurrentBook = getBibleBook(passage?.bookId ?? DEFAULT_PASSAGE.bookId)!;
-  const currentBook = getLocalizedBibleBook(rawCurrentBook, activeVersion);
+  const currentBook = useMemo(() => getLocalizedBibleBook(rawCurrentBook, activeVersion), [rawCurrentBook, activeVersion]);
   const selectedBookId = currentBook.id;
-  const selectedChapter = passage?.chapter ?? DEFAULT_PASSAGE.chapter;
-  const chapterKey = `${selectedBookId}:${selectedChapter}`;
+  const selectedChapter = Math.min(passage?.chapter ?? DEFAULT_PASSAGE.chapter, currentBook.chaptersCount);
+  const chapterKey = `${activeVersion}:${selectedBookId}:${selectedChapter}`;
   const activeChapter = loadedChapter?.key === chapterKey ? loadedChapter : undefined;
-  const previousPassage = passage && adjacentChapter(passage, -1);
-  const nextPassage = passage && adjacentChapter(passage, 1);
+  const [showStrong, setShowStrong] = useState(false);
+  const [strongSelection, setStrongSelection] = useState<StrongSelection>();
+  const strongVerses = useMemo(() => showStrong && activeChapter
+    ? strongChapter(currentBook, selectedChapter, activeVersion, activeChapter.verses)
+    : undefined, [showStrong, activeChapter, currentBook, selectedChapter, activeVersion]);
+  const previousPassage = passage && adjacentChapter({ ...passage, chapter: selectedChapter }, -1, activeVersion);
+  const nextPassage = passage && adjacentChapter({ ...passage, chapter: selectedChapter }, 1, activeVersion);
   const currentChapterRef = useRef(chapterKey);
   currentChapterRef.current = chapterKey;
 
@@ -613,12 +620,32 @@ export function BibleScreen({
           <View style={[s.scriptureCard, s.cardShadow]}>
             {/* Chapter Header */}
             <View style={s.chapterHeadingBox}>
-              <Text style={s.chapterSubheading}>
-                {(currentBook.testament === 'AT' ? t('bible.oldTestament') : t('bible.newTestament')).toUpperCase()}
-              </Text>
-              <Text accessibilityRole="header" textBreakStrategy="balanced" style={s.chapterTitle}>
-                {currentBook.name} {selectedChapter}
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.chapterSubheading}>
+                    {(currentBook.testament === 'AT' ? t('bible.oldTestament') : t('bible.newTestament')).toUpperCase()}
+                  </Text>
+                  <Text accessibilityRole="header" textBreakStrategy="balanced" style={s.chapterTitle}>
+                    {currentBook.name} {selectedChapter}
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityRole="switch"
+                  accessibilityLabel={locale === 'fr' ? 'Numéros Strong' : 'Strong’s numbers'}
+                  accessibilityState={{ checked: showStrong }}
+                  onPress={() => setShowStrong(value => !value)}
+                  style={[s.strongToggle, showStrong && { backgroundColor: c.action }]}
+                >
+                  <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: showStrong ? c.surface : c.action }}>S#</Text>
+                </Pressable>
+              </View>
+              {showStrong && (
+                <Text style={[s.readingHintText, { marginTop: 8 }]}>
+                  {locale === 'fr'
+                    ? 'Touchez un numéro pour le sens du mot ou S# pour le verset. Les correspondances automatiques sont indicatives.'
+                    : 'Tap a number for its meaning or S# for the verse. Automatic word matches are approximate.'}
+                </Text>
+              )}
             </View>
 
             {/* Verses Stream */}
@@ -634,6 +661,7 @@ export function BibleScreen({
             ) : (
               <View style={s.versesList}>
                 {activeChapter.verses.map(verse => {
+                  const strong = strongVerses?.get(verse.number);
                   const isSelected = selectedVerses.includes(verse.number);
                   const isHighlighted = highlights.has(verse.number);
                   const isTarget = passage?.verse === verse.number;
@@ -673,9 +701,40 @@ export function BibleScreen({
                             },
                           ]}
                         >
-                          {verse.text}
+                          {strong ? strong.parts.map((part, i) => part.code ? (
+                            <Text key={i}>
+                              {part.text}
+                              <Text
+                                accessibilityRole="link"
+                                accessibilityLabel={`${part.text}, Strong ${part.code}`}
+                                style={{ color: c.action, fontFamily: fonts.medium, fontSize: activeFont.text * 0.82 }}
+                                onPress={event => {
+                                  event.stopPropagation();
+                                  setStrongSelection({
+                                    reference: `${currentBook.name} ${selectedChapter}:${verse.number}`,
+                                    codes: strong.codes, code: part.code, word: part.text,
+                                  });
+                                }}
+                              >{` ‹${part.code}›`}</Text>
+                            </Text>
+                          ) : part.text) : verse.text}
                         </Text>
                       </Pressable>
+                      {strong && (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Strong · ${currentBook.name} ${selectedChapter}:${verse.number}`}
+                          onPress={() => setStrongSelection({
+                            reference: `${currentBook.name} ${selectedChapter}:${verse.number}`, codes: strong.codes,
+                          })}
+                          style={s.strongVerse}
+                        >
+                          <Text style={{ color: c.action, fontFamily: fonts.medium }}>
+                            S# · {strong.codes.length} {locale === 'fr' ? (strong.codes.length === 1 ? 'entrée' : 'entrées') : (strong.codes.length === 1 ? 'entry' : 'entries')}
+                          </Text>
+                          <ChevronRight color={c.action} size={16} />
+                        </Pressable>
+                      )}
                     </View>
                   );
                 })}
@@ -960,6 +1019,7 @@ export function BibleScreen({
           </View>
         </KeyboardAvoidingContainer>
       </Modal>
+      {strongSelection && <StrongSheet selection={strongSelection} close={() => setStrongSelection(undefined)} />}
     </View>
   );
 }
@@ -1172,6 +1232,14 @@ function createBibleStyles(c: ThemeColors, isDark: boolean) {
     paddingHorizontal: 20,
     paddingVertical: 24,
     marginBottom: 16,
+  },
+  strongToggle: {
+    minHeight: 44, minWidth: 54, alignItems: 'center', justifyContent: 'center',
+    borderColor: c.action, borderWidth: 1, borderRadius: 14,
+  },
+  strongVerse: {
+    flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start',
+    marginLeft: 38, paddingHorizontal: 10, minHeight: 44,
   },
   chapterHeadingBox: {
     marginBottom: 20,

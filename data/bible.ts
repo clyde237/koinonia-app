@@ -121,6 +121,8 @@ export function getLocalizedBibleBook(
 ): BibleBook {
   const book = typeof bookOrId === 'string' ? getBibleBook(bookOrId) ?? BIBLE_BOOKS[0] : bookOrId;
   const isEnglish = localeOrVersion === 'en' || localeOrVersion === 'nkjv';
+  if (localeOrVersion === 'pdv' && book.id === 'joel') return { ...book, chaptersCount: 4 };
+  if (localeOrVersion === 'pdv' && book.id === 'malachie') return { ...book, chaptersCount: 3 };
   if (!isEnglish) return book;
   return {
     ...book,
@@ -130,24 +132,22 @@ export function getLocalizedBibleBook(
 }
 
 export function getLocalizedBibleBooks(localeOrVersion?: 'fr' | 'en' | BibleVersionId): BibleBook[] {
-  const isEnglish = localeOrVersion === 'en' || localeOrVersion === 'nkjv';
-  if (!isEnglish) return BIBLE_BOOKS;
-  return BIBLE_BOOKS.map(book => getLocalizedBibleBook(book, 'en'));
+  return BIBLE_BOOKS.map(book => getLocalizedBibleBook(book, localeOrVersion));
 }
 
-export function adjacentChapter(passage: BiblePassage, direction: -1 | 1): BiblePassage | undefined {
+export function adjacentChapter(passage: BiblePassage, direction: -1 | 1, version = DEFAULT_BIBLE_VERSION): BiblePassage | undefined {
   const index = BIBLE_BOOKS.findIndex(book => book.id === passage.bookId);
   if (index === -1) return;
-  const book = BIBLE_BOOKS[index];
+  const book = getLocalizedBibleBook(BIBLE_BOOKS[index], version);
   const chapter = passage.chapter + direction;
   if (chapter >= 1 && chapter <= book.chaptersCount) return { bookId: book.id, chapter };
   const adjacentBook = BIBLE_BOOKS[index + direction];
   if (adjacentBook) {
-    return { bookId: adjacentBook.id, chapter: direction === 1 ? 1 : adjacentBook.chaptersCount };
+    return { bookId: adjacentBook.id, chapter: direction === 1 ? 1 : getLocalizedBibleBook(adjacentBook, version).chaptersCount };
   }
 }
 
-export function parseBibleReference(input: string): BiblePassage | undefined {
+export function parseBibleReference(input: string, version = DEFAULT_BIBLE_VERSION): BiblePassage | undefined {
   const match = /^(.+?\p{L}|\p{L})\.?\s*(\d{1,3})(?:\s*[:.,]\s*(\d{1,3}))?$/u.exec(input.trim());
   if (!match) return;
   const bookName = normalizeBibleText(match[1]).replace(/\s+/g, '');
@@ -163,7 +163,7 @@ export function parseBibleReference(input: string): BiblePassage | undefined {
   if (book.chaptersCount === 1 && chapter > 1 && verse === undefined) {
     return { bookId: book.id, chapter: 1, verse: chapter };
   }
-  if (chapter >= 1 && chapter <= book.chaptersCount && verse !== 0) {
+  if (chapter >= 1 && chapter <= getLocalizedBibleBook(book, version).chaptersCount && verse !== 0) {
     return { bookId: book.id, chapter, verse };
   }
 }

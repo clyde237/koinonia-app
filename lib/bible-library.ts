@@ -1,4 +1,4 @@
-import { DEFAULT_BIBLE_VERSION, getBibleBook, type BiblePassage, type BibleVersionId } from '../data/bible';
+import { DEFAULT_BIBLE_VERSION, getBibleBook, getLocalizedBibleBook, type BiblePassage, type BibleVersionId } from '../data/bible';
 
 export const DEFAULT_BIBLE_PASSAGE: BiblePassage = { bookId: 'genese', chapter: 1 };
 
@@ -68,7 +68,7 @@ export async function loadBiblePosition(readerId: string): Promise<BiblePassage 
     const value = JSON.parse(saved) as Partial<BiblePassage> | null;
     if (!value || typeof value.bookId !== 'string' || typeof value.chapter !== 'number') return;
     const book = getBibleBook(value.bookId);
-    if (book && Number.isInteger(value.chapter) && value.chapter > 0 && value.chapter <= book.chaptersCount) {
+    if (book && Number.isInteger(value.chapter) && value.chapter > 0 && value.chapter <= Math.max(book.chaptersCount, getLocalizedBibleBook(book, 'pdv').chaptersCount)) {
       return { bookId: value.bookId, chapter: value.chapter };
     }
   } catch {
