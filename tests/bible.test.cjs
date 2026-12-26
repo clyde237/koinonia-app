@@ -166,3 +166,81 @@ test('NKJV English corpus validates all 66 books, 1189 chapters, 31102 verses, l
   assert.equal(await library.loadBibleVersion('reader-switch'), 'nkjv');
   assert.equal(await library.loadPreferredFrenchBibleVersion('reader-switch'), 'pdv');
 });
+
+const { strongChapter, strongEntry } = require('../lib/bible-strong.ts');
+
+function annotated(bookId, chapter, verse, version) {
+  const verses = getChapterVerses(bookId, chapter, version);
+  const source = verses.find(v => v.number === verse).text;
+  const result = strongChapter(bible.getBibleBook(bookId), chapter, version, verses).get(verse);
+  if (result) assert.equal(result.parts.map(p => p.text).join(''), source);
+  return result;
+}
+
+test('Strong G5552 follows both gold references in Revelation 8:3 in each edition', () => {
+  for (const version of Object.keys(bible.BIBLE_VERSIONS)) {
+    const verse = annotated('apocalypse', 8, 3, version);
+    const word = version === 'nkjv' ? 'golden' : 'or';
+    assert.deepEqual(verse.parts.filter(p => p.code === 'G5552').map(p => p.text), [word, word]);
+    assert.equal(verse.codes.filter(code => code === 'G5552').length, 1);
+    assert.ok(!annotated('apocalypse', 8, 4, version).codes.includes('G5552'));
+  }
+  const gold = strongEntry('G5552');
+  assert.equal(gold.lemma, 'χρύσεος');
+  assert.equal(gold.transliteration, 'chrýseos');
+  assert.match(gold.french, /d’or/);
+  assert.match(gold.definition, /gold/);
+  assert.equal(strongEntry(gold.roots[0]).code, 'G5557');
+  assert.notEqual(strongEntry('H5552').lemma, gold.lemma);
+  assert.equal(strongEntry('G9999'), undefined);
+  assert.equal(strongEntry('5552'), undefined);
+});
+
+test('Strong follows verse numbers and edition-specific boundaries, including superscriptions', () => {
+  for (const version of Object.keys(bible.BIBLE_VERSIONS)) {
+    const genesis = annotated('genese', 1, 1, version);
+    assert.deepEqual(genesis.parts.filter(p => p.code).map(p => p.code), ['H7225', 'H430', 'H1254', 'H8064', 'H776']);
+    assert.ok(annotated('jean', 1, 1, version).parts.some(p => p.code === 'G3056'));
+  }
+  assert.equal(annotated('psaumes', 3, 1, 'lsg'), undefined);
+  assert.deepEqual(annotated('psaumes', 3, 2, 'pdv').codes, annotated('psaumes', 3, 1, 'nkjv').codes);
+  assert.deepEqual(annotated('joel', 4, 1, 'pdv').codes, annotated('joel', 3, 1, 'nkjv').codes);
+  assert.deepEqual(annotated('jean', 1, 21, 'pdv').codes, annotated('jean', 1, 21, 'nkjv').codes);
+  assert.equal(annotated('jean', 5, 4, 'lsg'), undefined);
+});
+
+test('Strong never changes source text, invents an occurrence or links to a missing entry', () => {
+  const checked = new Set();
+  for (const version of Object.keys(bible.BIBLE_VERSIONS)) {
+    for (const book of bible.getLocalizedBibleBooks(version)) {
+      for (let ch = 1; ch <= book.chaptersCount; ch++) {
+        const verses = getChapterVerses(book.id, ch, version);
+        const result = strongChapter(book, ch, version, verses);
+        assert.ok(result.size > 0, book.id + ' ' + ch + ' ' + version);
+        for (const v of verses) {
+          const row = result.get(v.number);
+          if (!row) continue;
+          assert.equal(row.parts.map(p => p.text).join(''), v.text);
+          for (const p of row.parts) if (p.code) assert.ok(row.codes.includes(p.code));
+          for (const code of row.codes) checked.add(code);
+        }
+      }
+    }
+  }
+  assert.ok(checked.size > 12000);
+  for (const code of checked) {
+    const entry = strongEntry(code);
+    assert.ok(entry?.lemma && entry.definition, code);
+  }
+});
+
+test('PDV readers can reach Joel 4 and skip the absent Malachi 4', async () => {
+  const joel = { bookId: 'joel', chapter: 4 };
+  assert.deepEqual(bible.parseBibleReference('Joël 4', 'pdv'), { ...joel, verse: undefined });
+  assert.deepEqual(bible.adjacentChapter({ bookId: 'joel', chapter: 3 }, 1, 'pdv'), joel);
+  assert.equal(bible.parseBibleReference('Malachie 4', 'pdv'), undefined);
+  assert.deepEqual(bible.adjacentChapter({ bookId: 'malachie', chapter: 3 }, 1, 'pdv'), { bookId: 'matthieu', chapter: 1 });
+  assert.equal(bible.parseBibleReference('Malachie 4', 'lsg').chapter, 4);
+  await library.saveBiblePosition('pdv-reader', joel);
+  assert.deepEqual(await library.loadBiblePosition('pdv-reader'), joel);
+});
